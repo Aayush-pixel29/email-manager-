@@ -2,39 +2,61 @@ import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
   ArrowUp,
+  Briefcase,
+  Building2,
   Check,
   CheckCircle2,
   Clock,
+  ExternalLink,
   FileText,
   Loader2,
   Mail,
+  MapPin,
+  Paperclip,
   Plus,
   Reply,
   Send,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
+  AiQuotaSnapshot,
   ChatMessageDoc,
+  ContactLead,
+  EmailAttachment,
   EmailSummary,
+  StoredResume,
   SuggestedFilterPayload,
 } from '../types/mail';
 
 interface DraftProposalCardProps {
   message: ChatMessageDoc;
-  onReviewSend: (msgId: string, to: string, subject: string, body: string, threadId: string) => void;
+  storedResumes: StoredResume[];
+  defaultResumeId?: string;
+  onReviewSend: (
+    msgId: string,
+    to: string,
+    subject: string,
+    body: string,
+    threadId: string,
+    attachment?: EmailAttachment
+  ) => void;
   onDismiss: (msgId: string) => void;
 }
 
 const DraftProposalCard: React.FC<DraftProposalCardProps> = ({
   message,
+  storedResumes,
+  defaultResumeId = '',
   onReviewSend,
   onDismiss,
 }) => {
   const [to, setTo] = useState(message.draftTo);
   const [subject, setSubject] = useState(message.draftSubject);
   const [body, setBody] = useState(message.draftBody);
+  const [selectedResumeId, setSelectedResumeId] = useState(defaultResumeId);
   const isPending = message.actionStatus === 'pending';
 
   useEffect(() => {
@@ -42,6 +64,12 @@ const DraftProposalCard: React.FC<DraftProposalCardProps> = ({
     setSubject(message.draftSubject);
     setBody(message.draftBody);
   }, [message.draftTo, message.draftSubject, message.draftBody]);
+
+  useEffect(() => {
+    if (defaultResumeId) setSelectedResumeId(defaultResumeId);
+  }, [defaultResumeId]);
+
+  const selectedResume = storedResumes.find((r) => r.id === selectedResumeId);
 
   return (
     <div className="mt-3 rounded-xl bg-[#F6F7F9] border border-slate-200/90 p-3.5 space-y-3">
@@ -89,6 +117,26 @@ const DraftProposalCard: React.FC<DraftProposalCardProps> = ({
             className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-sm text-slate-800 leading-relaxed focus:outline-none focus:border-blue-600 resize-y disabled:bg-slate-50 disabled:text-slate-600"
           />
         </div>
+        {storedResumes.length > 0 && (
+          <div>
+            <label className="block text-[11px] font-medium text-slate-500 mb-1">
+              Attach Named Resume (PDF/TXT)
+            </label>
+            <select
+              value={selectedResumeId}
+              disabled={!isPending}
+              onChange={(e) => setSelectedResumeId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500"
+            >
+              <option value="">No attachment</option>
+              {storedResumes.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} ({r.fileName} · {Math.max(1, Math.round(r.sizeBytes / 1024))} KB)
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {isPending && (
@@ -103,7 +151,22 @@ const DraftProposalCard: React.FC<DraftProposalCardProps> = ({
           <button
             type="button"
             disabled={!to.trim() || !subject.trim() || !body.trim()}
-            onClick={() => onReviewSend(message.id, to.trim(), subject.trim(), body.trim(), message.draftThreadId)}
+            onClick={() =>
+              onReviewSend(
+                message.id,
+                to.trim(),
+                subject.trim(),
+                body.trim(),
+                message.draftThreadId,
+                selectedResume
+                  ? {
+                      fileName: selectedResume.fileName,
+                      mimeType: selectedResume.mimeType,
+                      base64Data: selectedResume.base64Data,
+                    }
+                  : undefined
+              )
+            }
             className="min-h-[44px] px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <Send className="w-3.5 h-3.5" />
@@ -227,10 +290,114 @@ const CleanupProposalCard: React.FC<CleanupProposalCardProps> = ({
   );
 };
 
+interface ContactLeadsCardProps {
+  leads: ContactLead[];
+  onDraftEmail: (lead: ContactLead) => void;
+}
+
+const ContactLeadsCard: React.FC<ContactLeadsCardProps> = ({ leads, onDraftEmail }) => {
+  return (
+    <div className="mt-3 pt-3 border-t border-slate-100 space-y-2">
+      <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5">
+        <Briefcase className="w-3.5 h-3.5 text-blue-600" />
+        Web-Verified Founders, Engineers & HR ({leads.length})
+      </p>
+      <div className="space-y-2">
+        {leads.map((lead, idx) => (
+          <div
+            key={lead.id || `${lead.name}-${idx}`}
+            className="rounded-xl border border-slate-200/90 bg-[#F6F7F9]/70 p-3 space-y-2"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">{lead.name}</p>
+                <p className="text-[11px] text-slate-700 truncate mt-0.5">
+                  {lead.title || 'Hiring Team'}
+                  {lead.company ? <span className="text-slate-500"> · {lead.company}</span> : null}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {lead.websiteUrl && (
+                  <a
+                    href={lead.websiteUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-semibold text-slate-600 hover:text-blue-600 flex items-center gap-0.5"
+                  >
+                    Site
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+                {lead.linkedinUrl && (
+                  <a
+                    href={lead.linkedinUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-semibold text-blue-600 hover:underline flex items-center gap-0.5"
+                  >
+                    LinkedIn
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {lead.notes && (
+              <p className="text-[11px] text-slate-600 leading-relaxed">{lead.notes}</p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+              {lead.location && (
+                <span className="flex items-center gap-1">
+                  <MapPin className="w-3 h-3 shrink-0" />
+                  {lead.location}
+                </span>
+              )}
+              {lead.companyDomain && (
+                <span className="flex items-center gap-1">
+                  <Building2 className="w-3 h-3 shrink-0" />
+                  {lead.companyDomain}
+                </span>
+              )}
+              {lead.email ? (
+                <span className="font-mono text-emerald-700 font-medium">
+                  {lead.email}{' '}
+                  <span className="text-[10px] font-sans text-slate-500">
+                    ({lead.emailSource === 'careers' ? 'careers' : 'public'})
+                  </span>
+                </span>
+              ) : (
+                <span className="text-slate-400">No public email listed — verify via LinkedIn/site</span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => onDraftEmail(lead)}
+                className="min-h-[34px] px-3 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3 h-3" />
+                Draft Cold Email + Attach Resume
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 interface ChatViewProps {
   messages: ChatMessageDoc[];
   isSending: boolean;
   isDigestRunning: boolean;
+  isUploadingResume: boolean;
+  memoryCount: number;
+  storedResumes: StoredResume[];
+  draftResumeIdByMessage: Record<string, string>;
+  contactLeadsByMessage: Record<string, ContactLead[]>;
+  quota: AiQuotaSnapshot;
   draftInput: string;
   onDraftInputChange: (val: string) => void;
   activeEmailContext: EmailSummary | null;
@@ -239,20 +406,22 @@ interface ChatViewProps {
   onAcceptSuggestedFilter: (rule: SuggestedFilterPayload) => void;
   onDismissSuggestedFilter: () => void;
   onSendMessage: (text: string) => void;
-  onRunDigest: () => void;
+  onUploadResume: (file: File) => void;
+  onDraftContactLead: (lead: ContactLead) => void;
+  onCheckFreshMail: () => void;
   onReviewSendDraft: (
     msgId: string,
     to: string,
     subject: string,
     body: string,
-    threadId: string
+    threadId: string,
+    attachment?: EmailAttachment
   ) => void;
   onReviewTrashCleanup: (msgId: string, emails: EmailSummary[]) => void;
   onDismissProposal: (msgId: string) => void;
   onOpenEmail: (emailId: string) => void;
   onQuickReplyEmail: (email: EmailSummary) => void;
-  digestIntervalHours: number;
-  nextDigestLabel: string;
+  lastCheckedLabel: string;
   onClearChat: () => void;
 }
 
@@ -270,6 +439,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   messages,
   isSending,
   isDigestRunning,
+  isUploadingResume,
+  memoryCount,
+  storedResumes,
+  draftResumeIdByMessage,
+  contactLeadsByMessage,
+  quota,
   draftInput,
   onDraftInputChange,
   activeEmailContext,
@@ -278,22 +453,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onAcceptSuggestedFilter,
   onDismissSuggestedFilter,
   onSendMessage,
-  onRunDigest,
+  onUploadResume,
+  onDraftContactLead,
+  onCheckFreshMail,
   onReviewSendDraft,
   onReviewTrashCleanup,
   onDismissProposal,
   onOpenEmail,
   onQuickReplyEmail,
-  digestIntervalHours,
-  nextDigestLabel,
+  lastCheckedLabel,
   onClearChat,
 }) => {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isSending]);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onUploadResume(file);
+    }
+    e.target.value = '';
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -314,17 +499,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const starterPrompts = [
     {
-      label: `Run ${digestIntervalHours}h Digest`,
-      detail: 'Summarize urgent mail or send an all-clear status',
-      action: () => onRunDigest(),
+      label: 'Fresh mail since last check',
+      detail: 'See new emails since you last asked + any delayed unread mail',
+      action: () => onCheckFreshMail(),
     },
     {
-      label: 'Find important & recruiter mail',
-      detail: 'Separate high-priority threads needing replies',
+      label: 'Find Mumbai founders & HR',
+      detail: 'AI searches the live web for startups & hiring contacts',
       action: () =>
         onSendMessage(
-          'Read my recent inbox, separate important and recruiter emails from low-priority mail, and tell me which ones need a reply.'
+          'Search the web to find startup founders, CTOs, engineering managers, or HR in Mumbai actively hiring software engineers, with their public contact/careers emails.'
         ),
+    },
+    {
+      label: 'Upload named resume',
+      detail: 'Save named PDF resumes to auto-attach with your links',
+      action: () => fileInputRef.current?.click(),
     },
     {
       label: 'Clean up storage clutter',
@@ -334,31 +524,40 @@ export const ChatView: React.FC<ChatViewProps> = ({
           'Scan my recent emails for promotional newsletters or unimportant clutter I can move to Trash to free storage.'
         ),
     },
-    {
-      label: 'Draft a recruiter cold email',
-      detail: 'Write a personalized outreach email from my templates',
-      action: () =>
-        onDraftInputChange(
-          'Write a cold email to a recruiter at [Company] for a [Role] position using my recruiter template. Their email is '
-        ),
-    },
   ];
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[#F6F7F9]">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.txt,.md"
+        onChange={handleFileChange}
+        className="hidden"
+      />
       {/* Subtle Desktop Chat Sub-bar */}
       <div className="hidden lg:flex items-center justify-between px-6 py-3 bg-white border-b border-slate-200/80 shrink-0">
         <div className="flex items-center gap-3 text-xs text-slate-500">
           <span className="text-sm font-semibold text-slate-900">AI Mail Assistant</span>
           <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums">Every {digestIntervalHours}h digest</span>
+          <span>Last checked {lastCheckedLabel}</span>
           <span aria-hidden="true">·</span>
-          <span>Next check {nextDigestLabel}</span>
+          <span className="font-mono tabular-nums text-slate-600">
+            AI Quota: {quota.requestsToday}/{quota.dailyRequestLimit} req ({quota.totalTokensToday.toLocaleString()} tok)
+          </span>
+          {(memoryCount > 0 || storedResumes.length > 0) && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-blue-700 font-medium">
+                {storedResumes.length} resume{storedResumes.length === 1 ? '' : 's'} · {memoryCount} memory
+              </span>
+            </>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onRunDigest}
+            onClick={onCheckFreshMail}
             disabled={isDigestRunning || isSending}
             className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
@@ -367,7 +566,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             ) : (
               <Clock className="w-3.5 h-3.5" />
             )}
-            Run Digest Now
+            Check Fresh Mail
           </button>
           {messages.length > 0 && (
             <button
@@ -390,7 +589,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 Your inbox, handled in chat.
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Ask about any email, run your {digestIntervalHours}-hour briefing, draft replies or recruiter cold emails, or free up Gmail storage—I always ask before sending or trashing anything.
+                Ask what fresh emails arrived since your last check, cross-check any email, upload named resumes to attach automatically with your links, or let AI find Mumbai founders & HR — nothing is sent or trashed without your permission.
               </p>
             </div>
 
@@ -432,7 +631,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <div className="w-full max-w-[94%] sm:max-w-[86%] rounded-2xl rounded-bl-md bg-white border border-slate-200/90 px-4 py-3.5 text-sm text-slate-800 leading-relaxed">
                     <div className="flex items-center justify-between gap-2 mb-2 text-xs text-slate-500">
                       <span className="font-semibold text-slate-900">
-                        {isDigest ? `Scheduled ${digestIntervalHours}h Briefing` : 'MailPulse'}
+                        {isDigest ? 'Fresh Mail Check' : 'MailPulse'}
                       </span>
                       <span className="font-mono tabular-nums">
                         {formatMessageTime(msg.createdAt)}
@@ -447,6 +646,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     {msg.actionKind === 'send_draft' && (
                       <DraftProposalCard
                         message={msg}
+                        storedResumes={storedResumes}
+                        defaultResumeId={draftResumeIdByMessage[msg.id] || ''}
                         onReviewSend={onReviewSendDraft}
                         onDismiss={onDismissProposal}
                       />
@@ -459,6 +660,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         onReviewTrash={onReviewTrashCleanup}
                         onDismiss={onDismissProposal}
                         onOpenEmail={onOpenEmail}
+                      />
+                    )}
+
+                    {/* AI Web-Discovered Contact Leads */}
+                    {contactLeadsByMessage[msg.id] && contactLeadsByMessage[msg.id].length > 0 && (
+                      <ContactLeadsCard
+                        leads={contactLeadsByMessage[msg.id]}
+                        onDraftEmail={onDraftContactLead}
                       />
                     )}
 
@@ -536,14 +745,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </div>
             )}
 
-            {(isSending || isDigestRunning) && (
+            {(isSending || isDigestRunning || isUploadingResume) && (
               <div className="flex justify-start">
                 <div className="rounded-2xl rounded-bl-md bg-white border border-slate-200 px-4 py-3 flex items-center gap-2.5 text-xs text-slate-600">
                   <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
                   <span>
-                    {isDigestRunning
-                      ? 'Reading Gmail and preparing your briefing…'
-                      : 'Checking Gmail and thinking…'}
+                    {isUploadingResume
+                      ? 'Reading your resume and saving verified facts to memory…'
+                      : isDigestRunning
+                        ? 'Reading Gmail and preparing your briefing…'
+                        : 'Cross-checking Gmail and thinking…'}
                   </span>
                 </div>
               </div>
@@ -562,20 +773,46 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <button
               type="button"
               disabled={isDigestRunning || isSending}
-              onClick={onRunDigest}
+              onClick={onCheckFreshMail}
               className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <Clock className="w-3.5 h-3.5 text-blue-600" />
-              {digestIntervalHours}h Digest
+              Fresh Mail
             </button>
             <button
               type="button"
               disabled={isSending}
-              onClick={() => onSendMessage('What are my most important unread emails right now?')}
+              onClick={() =>
+                onSendMessage(
+                  'Check unread and delayed important or recruiter emails I missed, cross-checked against Gmail.'
+                )
+              }
               className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <Mail className="w-3.5 h-3.5 text-blue-600" />
-              Important Mail
+              Missed Mail
+            </button>
+            <button
+              type="button"
+              disabled={isSending}
+              onClick={() =>
+                onSendMessage(
+                  'Search the web to find startup founders, CTOs, engineering managers, or HR in Mumbai hiring software engineers, with their public contact/careers emails.'
+                )
+              }
+              className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Briefcase className="w-3.5 h-3.5 text-slate-600" />
+              Find Mumbai Founders
+            </button>
+            <button
+              type="button"
+              disabled={isUploadingResume}
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Upload className="w-3.5 h-3.5 text-slate-600" />
+              Upload Resume
             </button>
             <button
               type="button"
@@ -592,7 +829,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               type="button"
               onClick={() => {
                 onDraftInputChange(
-                  'Write a cold outreach email to a recruiter using my saved template. Recipient: '
+                  'Write a cold outreach email to a recruiter using my saved resume and template. Recipient: '
                 );
                 inputRef.current?.focus();
               }}
@@ -600,15 +837,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
             >
               <FileText className="w-3.5 h-3.5 text-slate-600" />
               Recruiter Outreach
-            </button>
-            <button
-              type="button"
-              disabled={isSending}
-              onClick={() => onSendMessage('Check if I got any recruiter or interview emails recently.')}
-              className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-slate-600" />
-              Recruiter Check
             </button>
           </div>
 
@@ -629,13 +857,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
           )}
 
           <form onSubmit={handleSubmit} className="flex items-end gap-2">
+            <button
+              type="button"
+              disabled={isUploadingResume}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Upload resume (PDF, TXT, MD)"
+              title="Upload resume (PDF, TXT, MD)"
+              className="min-w-[46px] min-h-[46px] rounded-2xl bg-[#F6F7F9] border border-slate-200 text-slate-600 hover:text-blue-600 hover:border-blue-300 transition-colors flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
+            >
+              {isUploadingResume ? (
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+              ) : (
+                <Paperclip className="w-4 h-4" />
+              )}
+            </button>
             <textarea
               ref={inputRef}
               rows={1}
               value={draftInput}
               onChange={(e) => onDraftInputChange(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask about any email, write a reply, or clean your inbox…"
+              placeholder="Ask about any email, upload resume, find founders, or clean inbox…"
               className="flex-1 min-h-[46px] max-h-32 px-4 py-3 rounded-2xl bg-[#F6F7F9] border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 resize-none leading-snug"
             />
             <button

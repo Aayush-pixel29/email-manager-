@@ -121,6 +121,21 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidUserMemory(data, userId) {
+      return data.keys().hasAll(['userId', 'kind', 'title', 'content', 'source', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'kind', 'title', 'content', 'source', 'active', 'createdAt', 'updatedAt']) &&
+        data.userId == request.auth.uid &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.kind in ['resume', 'preference', 'project', 'target_role', 'contact_note', 'fact'] &&
+        isValidString(data.title, 1, 120) &&
+        isValidString(data.content, 1, 6000) &&
+        data.source in ['upload', 'chat', 'manual'] &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidStringList(arr, maxLen) {
       return arr is list &&
         arr.size() <= maxLen &&
@@ -326,6 +341,29 @@ service cloud.firestore {
           hasValidUserRoot(userId);
         allow update: if false;
         allow delete: if isVerifiedOwner(userId) && isValidId(digestId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+      }
+
+      match /memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(memoryId) && hasValidUserRoot(userId) && (resource == null || existing().userId == request.auth.uid);
+        allow list: if isOwner(userId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(memoryId) &&
+          isValidUserMemory(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(memoryId) &&
+          isValidUserMemory(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'title', 'content', 'active', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(memoryId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
       }
     }
   }

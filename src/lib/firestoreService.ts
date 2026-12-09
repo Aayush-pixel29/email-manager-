@@ -16,12 +16,15 @@ import type {
   EmailSummary,
   FilterAction,
   FilterMatchType,
+  MemoryKind,
+  MemorySource,
   MessageActionKind,
   MessageActionStatus,
   MessageRole,
   OutreachTemplate,
   SenderFilter,
   TemplateCategory,
+  UserMemoryDoc,
   UserSettings,
 } from '../types/mail';
 
@@ -494,4 +497,134 @@ export async function saveDigestReport(
   }
 }
 
-export type { ChatMessageDoc, DigestReportDoc, OutreachTemplate, SenderFilter };
+function memoryStorageKey(uid: string): string {
+  return `mailpulse_memories_${uid}`;
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code = (error as any)?.code;
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions') || msg.includes('permission-denied');
+}
+
+export function listLocalMemories(uid: string): UserMemoryDoc[] {
+  try {
+    const raw = window.localStorage.getItem(memoryStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalMemories(uid: string, list: UserMemoryDoc[]): void {
+  try {
+    window.localStorage.setItem(memoryStorageKey(uid), JSON.stringify(list.slice(0, 60)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function addUserMemory(
+  uid: string,
+  input: {
+    kind: MemoryKind;
+    title: string;
+    content: string;
+    source: MemorySource;
+  }
+): Promise<{ item: UserMemoryDoc; storedIn: 'cloud' | 'local' }> {
+  const id = makeSafeId('mem');
+  const path = `users/${uid}/memories/${id}`;
+  const cleanTitle = clampStr(input.title || 'Saved Memory', 120);
+  const cleanContent = clampStr(input.content, 6000);
+  const item: UserMemoryDoc = {
+    id,
+    userId: uid,
+    kind: input.kind,
+    title: cleanTitle,
+    content: cleanContent,
+    source: input.source,
+    active: true,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'memories', id), {
+      userId: uid,
+      kind: input.kind,
+      title: cleanTitle,
+      content: cleanContent,
+      source: input.source,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { item, storedIn: 'cloud' };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      const existing = listLocalMemories(uid);
+      saveLocalMemories(uid, [item, ...existing]);
+      return { item, storedIn: 'local' };
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleUserMemory(
+  uid: string,
+  memoryId: string,
+  active: boolean
+): Promise<'cloud' | 'local'> {
+  const path = `users/${uid}/memories/${memoryId}`;
+  const local = listLocalMemories(uid);
+  const inLocal = local.some((m) => m.id === memoryId);
+  if (inLocal) {
+    saveLocalMemories(
+      uid,
+      local.map((m) => (m.id === memoryId ? { ...m, active: Boolean(active), updatedAt: Date.now() } : m))
+    );
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', uid, 'memories', memoryId), {
+      active: Boolean(active),
+      updatedAt: serverTimestamp(),
+    });
+    return 'cloud';
+  } catch (error) {
+    if (isPermissionDeniedError(error) || inLocal) {
+      return 'local';
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteUserMemory(
+  uid: string,
+  memoryId: string
+): Promise<'cloud' | 'local'> {
+  const path = `users/${uid}/memories/${memoryId}`;
+  const local = listLocalMemories(uid);
+  const inLocal = local.some((m) => m.id === memoryId);
+  if (inLocal) {
+    saveLocalMemories(
+      uid,
+      local.filter((m) => m.id !== memoryId)
+    );
+  }
+
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'memories', memoryId));
+    return 'cloud';
+  } catch (error) {
+    if (isPermissionDeniedError(error) || inLocal) {
+      return 'local';
+    }
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export type { ChatMessageDoc, DigestReportDoc, OutreachTemplate, SenderFilter, UserMemoryDoc };

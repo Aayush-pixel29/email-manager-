@@ -5,6 +5,8 @@ export type MessageRole = 'user' | 'assistant' | 'digest';
 export type MessageActionKind = 'none' | 'send_draft' | 'trash_emails' | 'email_list';
 export type MessageActionStatus = 'none' | 'pending' | 'approved' | 'dismissed';
 export type EmailCategory = 'priority' | 'recruiter' | 'action_required' | 'updates' | 'cleanup';
+export type MemoryKind = 'resume' | 'preference' | 'project' | 'target_role' | 'contact_note' | 'fact';
+export type MemorySource = 'upload' | 'chat' | 'manual';
 
 export interface EmailSummary {
   id: string;
@@ -112,6 +114,82 @@ export interface SuggestedFilterPayload {
   action: FilterAction;
 }
 
+export interface UserMemoryDoc {
+  id: string;
+  userId: string;
+  kind: MemoryKind;
+  title: string;
+  content: string;
+  source: MemorySource;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SuggestedMemoryPayload {
+  kind: MemoryKind;
+  title: string;
+  content: string;
+}
+
+export interface EmailAttachment {
+  fileName: string;
+  mimeType: string;
+  base64Data: string;
+}
+
+export interface StoredResume {
+  id: string;
+  userId: string;
+  name: string;
+  fileName: string;
+  mimeType: string;
+  base64Data: string;
+  sizeBytes: number;
+  extractedSummary: string;
+  createdAt: number;
+}
+
+export interface AiQuotaSnapshot {
+  dateKey: string;
+  requestsToday: number;
+  promptTokensToday: number;
+  outputTokensToday: number;
+  totalTokensToday: number;
+  dailyRequestLimit: number;
+  lastModel: string;
+  lastUpdatedAt: number;
+}
+
+export interface ContactLead {
+  id: string;
+  name: string;
+  title: string;
+  company: string;
+  companyDomain: string;
+  location: string;
+  linkedinUrl: string;
+  websiteUrl?: string;
+  email: string;
+  emailSource: 'public' | 'careers' | 'pattern_hint' | 'unknown';
+  notes?: string;
+}
+
+export interface ApolloLead {
+  id: string;
+  name: string;
+  firstName: string;
+  lastName: string;
+  title: string;
+  company: string;
+  companyDomain: string;
+  location: string;
+  linkedinUrl: string;
+  email: string;
+  emailStatus: string;
+  headline: string;
+}
+
 export interface AiChatResponse {
   reply: string;
   actionKind: MessageActionKind;
@@ -120,10 +198,16 @@ export interface AiChatResponse {
     subject: string;
     body: string;
     threadId: string;
+    replyToMessageId?: string;
+    attachmentResumeName?: string;
   };
   cleanupEmailIds?: string[];
   relatedEmails: EmailSummary[];
   suggestedFilter?: SuggestedFilterPayload;
+  contactLeads?: ContactLead[];
+  apolloLeads?: ApolloLead[];
+  savedMemories?: SuggestedMemoryPayload[];
+  checkedFreshAtIso?: string;
 }
 
 export interface AiDigestResponse {
@@ -133,6 +217,8 @@ export interface AiDigestResponse {
   importantCount: number;
   cleanupCount: number;
   estimatedKbSaved: number;
+  delayedUnreadCount?: number;
+  delayedEmails?: EmailSummary[];
   importantEmails: EmailSummary[];
   cleanupEmails: EmailSummary[];
   categories: Record<string, EmailCategory>;

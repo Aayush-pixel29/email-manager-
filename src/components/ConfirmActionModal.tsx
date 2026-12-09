@@ -1,6 +1,6 @@
 import React from 'react';
-import { AlertTriangle, Archive, Send, Trash2, X } from 'lucide-react';
-import type { EmailSummary } from '../types/mail';
+import { AlertTriangle, Archive, Paperclip, Send, Trash2, X } from 'lucide-react';
+import type { EmailAttachment, EmailSummary } from '../types/mail';
 
 export type PendingConfirmAction =
   | {
@@ -11,6 +11,7 @@ export type PendingConfirmAction =
       body: string;
       threadId?: string;
       replyToMessageId?: string;
+      attachment?: EmailAttachment;
     }
   | {
       type: 'trash_emails';
@@ -89,6 +90,15 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
                   <span className="font-semibold text-slate-500 w-14 shrink-0">Subject</span>
                   <span className="text-slate-900 font-medium">{action.subject}</span>
                 </div>
+                {action.attachment && (
+                  <div className="flex items-center gap-2 text-xs pt-1">
+                    <span className="font-semibold text-slate-500 w-14 shrink-0">Attach</span>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-medium">
+                      <Paperclip className="w-3 h-3 shrink-0" />
+                      {action.attachment.fileName}
+                    </span>
+                  </div>
+                )}
                 <div className="pt-2 border-t border-slate-200/80 whitespace-pre-wrap text-slate-800 text-sm leading-relaxed max-h-56 overflow-y-auto">
                   {action.body}
                 </div>

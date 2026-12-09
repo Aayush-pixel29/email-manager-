@@ -23,17 +23,21 @@ import {
 } from './lib/firebase';
 import {
   addSenderFilter,
+  addUserMemory,
   createChatMessage,
   createOutreachTemplate,
   DEFAULT_SETTINGS,
   deleteChatMessages,
   deleteOutreachTemplate,
   deleteSenderFilter,
+  deleteUserMemory,
   ensureUserBootstrap,
+  listLocalMemories,
   recordLastDigestAt,
   resolveChatProposal,
   saveDigestReport,
   toggleSenderFilter,
+  toggleUserMemory,
   updateOutreachTemplate,
   updateUserSettings,
 } from './lib/firestoreService';
@@ -42,23 +46,41 @@ import {
   fetchEmailDetails,
   fetchInbox,
   modifyGmailMessage,
-  runAiDigest,
+  parseResumeDocument,
+  runFreshMailCheck,
   sendAiChat,
   sendGmailMessage,
   trashGmailMessages,
 } from './lib/api';
+import {
+  getAiQuotaSnapshot,
+  resetAiQuotaToday,
+  subscribeAiQuota,
+} from './lib/quotaTracker';
+import {
+  deleteStoredResume,
+  findMatchingResume,
+  listStoredResumes,
+  saveStoredResume,
+} from './lib/resumeStore';
 import type {
+  AiQuotaSnapshot,
   ChatMessageDoc,
+  ContactLead,
   DigestReportDoc,
+  EmailCategory,
   EmailSummary,
   FilterAction,
   FilterMatchType,
   GmailFullMessage,
   GmailMessageItem,
+  MemoryKind,
   OutreachTemplate,
   SenderFilter,
+  StoredResume,
   SuggestedFilterPayload,
   TemplateCategory,
+  UserMemoryDoc,
   UserSettings,
 } from './types/mail';
 import { SignInScreen } from './components/SignInScreen';
@@ -94,18 +116,17 @@ function isInQuietHours(settings: UserSettings): boolean {
   return currentMin >= startMin || currentMin < endMin;
 }
 
-function formatNextDigest(lastDigestAt: string, intervalHours: number, nowMs: number): string {
-  if (!lastDigestAt) return 'Ready now';
+function formatLastChecked(lastDigestAt: string, nowMs: number): string {
+  if (!lastDigestAt) return 'Not checked yet';
   const lastMs = Date.parse(lastDigestAt);
-  if (Number.isNaN(lastMs)) return 'Ready now';
-  const nextMs = lastMs + intervalHours * 60 * 60 * 1000;
-  const diffMs = nextMs - nowMs;
-  if (diffMs <= 60_000) return 'Due now';
-  const totalMin = Math.ceil(diffMs / 60_000);
-  const hrs = Math.floor(totalMin / 60);
-  const mins = totalMin % 60;
-  if (hrs > 0) return `in ${hrs}h ${mins}m`;
-  return `in ${mins}m`;
+  if (Number.isNaN(lastMs)) return 'Not checked yet';
+  const diffMin = Math.max(0, Math.floor((nowMs - lastMs) / 60_000));
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const hrs = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  if (hrs < 24) return mins > 0 ? `${hrs}h ${mins}m ago` : `${hrs}h ago`;
+  return new Date(lastMs).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
 function cleanSenderName(from: string): string {
@@ -130,6 +151,11 @@ export default function App() {
   const [templates, setTemplates] = useState<OutreachTemplate[]>([]);
   const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
   const [digests, setDigests] = useState<DigestReportDoc[]>([]);
+  const [memories, setMemories] = useState<UserMemoryDoc[]>([]);
+  const [memorySyncMode, setMemorySyncMode] = useState<'cloud' | 'local'>('cloud');
+  const [storedResumes, setStoredResumes] = useState<StoredResume[]>([]);
+  const [quota, setQuota] = useState<AiQuotaSnapshot>(() => getAiQuotaSnapshot());
+  const [urgentAlert, setUrgentAlert] = useState<{ count: number; topSubject: string } | null>(null);
 
   const [inboxEmails, setInboxEmails] = useState<GmailMessageItem[]>([]);
   const [isInboxLoading, setIsInboxLoading] = useState(false);
@@ -138,8 +164,19 @@ export default function App() {
   const [activeEmailContext, setActiveEmailContext] = useState<EmailSummary | null>(null);
   const [pendingSuggestedFilter, setPendingSuggestedFilter] =
     useState<SuggestedFilterPayload | null>(null);
+  const [contactLeadsByMessage, setContactLeadsByMessage] = useState<Record<string, ContactLead[]>>({});
+  const [draftReplyIdsByMessage, setDraftReplyIdsByMessage] = useState<Record<string, string>>({});
+  const [draftResumeIdByMessage, setDraftResumeIdByMessage] = useState<Record<string, string>>({});
   const [isChatSending, setIsChatSending] = useState(false);
   const [isDigestRunning, setIsDigestRunning] = useState(false);
+  const [isUploadingResume, setIsUploadingResume] = useState(false);
+
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
+  const [isPwaInstalled, setIsPwaInstalled] = useState(() =>
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches ||
+      (window.navigator as any)?.standalone === true)
+  );
 
   const [detailEmail, setDetailEmail] = useState<GmailFullMessage | null>(null);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
@@ -149,13 +186,37 @@ export default function App() {
 
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const autoDigestLockRef = useRef(false);
+  const seenUrgentIdsRef = useRef<Set<string>>(new Set());
+  const aiCategoryMapRef = useRef<Record<string, EmailCategory>>({});
 
   const showToast = useCallback((text: string, tone: 'info' | 'error' = 'info') => {
     setToast({ text, tone });
     setTimeout(() => {
       setToast((prev) => (prev?.text === text ? null : prev));
     }, 3600);
+  }, []);
+
+  // Live AI Quota listener
+  useEffect(() => {
+    return subscribeAiQuota(setQuota);
+  }, []);
+
+  // PWA install prompt listener
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsPwaInstalled(true);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
   }, []);
 
   // Auth listener
@@ -199,6 +260,15 @@ export default function App() {
 
   const uid = user?.uid ?? null;
 
+  // Load named resumes from IndexedDB
+  useEffect(() => {
+    if (!uid) {
+      setStoredResumes([]);
+      return;
+    }
+    void listStoredResumes(uid).then(setStoredResumes);
+  }, [uid]);
+
   // Firestore real-time subscriptions (strictly gated on authReady && bootstrapped && uid)
   useEffect(() => {
     if (!authReady || !bootstrapped || !uid) return;
@@ -240,7 +310,7 @@ export default function App() {
 
     const messagesPath = `users/${uid}/messages`;
     const unsubMessages = onSnapshot(
-      query(collection(db, 'users', uid, 'messages'), where('userId', '==', uid), limit(60)),
+      query(collection(db, 'users', uid, 'messages'), where('userId', '==', uid), limit(150)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessageDoc, 'id'>) }))
@@ -262,12 +332,32 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, digestsPath)
     );
 
+    const unsubMemories = onSnapshot(
+      query(collection(db, 'users', uid, 'memories'), where('userId', '==', uid), limit(60)),
+      (snap) => {
+        const cloudList = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<UserMemoryDoc, 'id'>),
+        }));
+        const localList = listLocalMemories(uid);
+        const merged = [...cloudList, ...localList.filter((l) => !cloudList.some((c) => c.id === l.id))]
+          .sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt));
+        setMemorySyncMode('cloud');
+        setMemories(merged);
+      },
+      () => {
+        setMemorySyncMode('local');
+        setMemories(listLocalMemories(uid));
+      }
+    );
+
     return () => {
       unsubSettings();
       unsubFilters();
       unsubTemplates();
       unsubMessages();
       unsubDigests();
+      unsubMemories();
     };
   }, [authReady, bootstrapped, uid]);
 
@@ -294,7 +384,10 @@ export default function App() {
           query: customQuery,
           filters,
         });
-        setInboxEmails(items);
+        const catMap = aiCategoryMapRef.current;
+        setInboxEmails(
+          items.map((item) => (catMap[item.id] ? { ...item, category: catMap[item.id] } : item))
+        );
       } catch (err) {
         handleApiError(err, 'Could not load Gmail inbox.');
       } finally {
@@ -311,130 +404,138 @@ export default function App() {
     }
   }, [bootstrapped, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleRunDigest = useCallback(
-    async (isAutomatic = false) => {
-      if (!token || !uid || isDigestRunning) return;
-      setIsDigestRunning(true);
-      if (!isAutomatic) {
-        setActiveTab('chat');
+  const handleCheckFreshMail = useCallback(async () => {
+    if (!token || !uid || isDigestRunning) return;
+    setIsDigestRunning(true);
+    setActiveTab('chat');
+    setUrgentAlert(null);
+    try {
+      const result = await runFreshMailCheck(token, {
+        sinceIso: settings.lastDigestAt || undefined,
+        filters,
+        suggestCleanup: settings.suggestCleanupInDigest,
+        sendBriefStatusWhenQuiet: settings.sendBriefStatusWhenQuiet,
+      });
+
+      await saveDigestReport(uid, {
+        status: result.status,
+        summary: result.summary,
+        importantCount: result.importantCount,
+        cleanupCount: result.cleanupCount,
+        estimatedKbSaved: result.estimatedKbSaved,
+      });
+
+      const nowIso = new Date().toISOString();
+      await recordLastDigestAt(uid, nowIso);
+
+      const headerLine = `**${result.headline}**\n\n`;
+      const delayedCount = result.delayedUnreadCount ?? 0;
+      const statsLine = `\n\n_${result.importantCount} priority · ${delayedCount} delayed unread · ${result.cleanupCount} cleanup candidates (${result.estimatedKbSaved} KB)_`;
+
+      if (result.categories && Object.keys(result.categories).length > 0) {
+        aiCategoryMapRef.current = { ...aiCategoryMapRef.current, ...result.categories };
+        setInboxEmails((prev) =>
+          prev.map((m) =>
+            result.categories[m.id] ? { ...m, category: result.categories[m.id] } : m
+          )
+        );
       }
-      try {
-        const result = await runAiDigest(token, {
-          intervalHours: settings.digestIntervalHours,
-          filters,
-          suggestCleanup: settings.suggestCleanupInDigest,
-          sendBriefStatusWhenQuiet: settings.sendBriefStatusWhenQuiet,
-          lastDigestAt: settings.lastDigestAt,
+
+      if (
+        result.status === 'all_clear' &&
+        result.cleanupEmails.length > 0 &&
+        settings.suggestCleanupInDigest
+      ) {
+        await createChatMessage(uid, {
+          role: 'digest',
+          content: `${headerLine}${result.summary}${statsLine}`,
+          actionKind: 'trash_emails',
+          actionStatus: 'pending',
+          relatedEmailIds: result.cleanupEmails.map((e) => e.id),
+          relatedEmails: result.cleanupEmails,
+        });
+      } else {
+        await createChatMessage(uid, {
+          role: 'digest',
+          content: `${headerLine}${result.summary}${statsLine}`,
+          actionKind: result.importantEmails.length > 0 ? 'email_list' : 'none',
+          actionStatus: 'none',
+          relatedEmailIds: result.importantEmails.map((e) => e.id),
+          relatedEmails: result.importantEmails,
         });
 
-        await saveDigestReport(uid, {
-          status: result.status,
-          summary: result.summary,
-          importantCount: result.importantCount,
-          cleanupCount: result.cleanupCount,
-          estimatedKbSaved: result.estimatedKbSaved,
-        });
-
-        const nowIso = new Date().toISOString();
-        await recordLastDigestAt(uid, nowIso);
-
-        // Post digest briefing directly into Chat timeline
-        const shouldPostBrief =
-          result.status === 'important' || settings.sendBriefStatusWhenQuiet || !isAutomatic;
-
-        if (shouldPostBrief) {
-          const headerLine =
-            result.status === 'important'
-              ? `**${result.headline}**\n\n`
-              : `**${result.headline}**\n\n`;
-
-          const statsLine = `\n\n_${result.importantCount} priority · ${result.cleanupCount} cleanup candidates (${result.estimatedKbSaved} KB)_`;
-
-          // If cleanup candidates exist and cleanup suggestions are enabled, attach interactive cleanup proposal
-          if (
-            result.status === 'all_clear' &&
-            result.cleanupEmails.length > 0 &&
-            settings.suggestCleanupInDigest
-          ) {
-            await createChatMessage(uid, {
-              role: 'digest',
-              content: `${headerLine}${result.summary}${statsLine}`,
-              actionKind: 'trash_emails',
-              actionStatus: 'pending',
-              relatedEmailIds: result.cleanupEmails.map((e) => e.id),
-              relatedEmails: result.cleanupEmails,
-            });
-          } else {
-            await createChatMessage(uid, {
-              role: 'digest',
-              content: `${headerLine}${result.summary}${statsLine}`,
-              actionKind: result.importantEmails.length > 0 ? 'email_list' : 'none',
-              actionStatus: 'none',
-              relatedEmailIds: result.importantEmails.map((e) => e.id),
-              relatedEmails: result.importantEmails,
-            });
-
-            if (result.cleanupEmails.length > 0 && settings.suggestCleanupInDigest) {
-              await createChatMessage(uid, {
-                role: 'assistant',
-                content: `I also found **${result.cleanupEmails.length} low-priority email(s)** (${result.estimatedKbSaved} KB) you can safely move to Trash to free up storage.`,
-                actionKind: 'trash_emails',
-                actionStatus: 'pending',
-                relatedEmailIds: result.cleanupEmails.map((e) => e.id),
-                relatedEmails: result.cleanupEmails,
-              });
-            }
-          }
-        }
-
-        // Real Browser Notification when enabled
-        if (
-          settings.browserNotifications &&
-          typeof Notification !== 'undefined' &&
-          Notification.permission === 'granted' &&
-          (result.status === 'important' || settings.sendBriefStatusWhenQuiet)
-        ) {
-          new Notification(`MailPulse: ${result.headline}`, {
-            body:
-              result.status === 'important'
-                ? `${result.importantCount} important email(s) need your attention.`
-                : 'All clear — nothing urgent arrived in your inbox.',
+        if (result.cleanupEmails.length > 0 && settings.suggestCleanupInDigest) {
+          await createChatMessage(uid, {
+            role: 'assistant',
+            content: `I also found **${result.cleanupEmails.length} low-priority email(s)** (${result.estimatedKbSaved} KB) you can safely move to Trash to free up storage.`,
+            actionKind: 'trash_emails',
+            actionStatus: 'pending',
+            relatedEmailIds: result.cleanupEmails.map((e) => e.id),
+            relatedEmails: result.cleanupEmails,
           });
         }
-
-        // Refresh inbox categories
-        void loadInbox();
-      } catch (err) {
-        handleApiError(err, 'Could not complete AI inbox digest.');
-      } finally {
-        setIsDigestRunning(false);
-        autoDigestLockRef.current = false;
       }
-    },
-    [token, uid, isDigestRunning, settings, filters, handleApiError, loadInbox]
-  );
 
-  // Minute ticker + automatic scheduled 3-4h digest checker
+      void loadInbox();
+    } catch (err) {
+      handleApiError(err, 'Could not complete fresh mail check.');
+    } finally {
+      setIsDigestRunning(false);
+    }
+  }, [token, uid, isDigestRunning, settings, filters, handleApiError, loadInbox]);
+
+  // Quiet Urgent Mail Watcher (no rigid 3-4h spam: only notifies when urgent/recruiter mail arrives)
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      const current = Date.now();
-      setNowMs(current);
-
-      if (!bootstrapped || !token || !uid || isDigestRunning || autoDigestLockRef.current) return;
-      if (!settings.lastDigestAt) return;
-      if (isInQuietHours(settings)) return;
-
-      const lastMs = Date.parse(settings.lastDigestAt);
-      if (Number.isNaN(lastMs)) return;
-      const intervalMs = Math.max(1, settings.digestIntervalHours) * 60 * 60 * 1000;
-      if (current - lastMs >= intervalMs) {
-        autoDigestLockRef.current = true;
-        void handleRunDigest(true);
+    const checkUrgentSilently = async () => {
+      setNowMs(Date.now());
+      if (!bootstrapped || !token || !uid || isInQuietHours(settings)) return;
+      try {
+        const unread = await fetchInbox(token, {
+          maxResults: 15,
+          query: 'in:inbox is:unread newer_than:1d',
+          filters,
+        });
+        const urgent = unread.filter((m) =>
+          ['priority', 'recruiter', 'action_required'].includes(m.category)
+        );
+        const brandNew = urgent.filter((m) => !seenUrgentIdsRef.current.has(m.id));
+        if (brandNew.length > 0) {
+          brandNew.forEach((m) => seenUrgentIdsRef.current.add(m.id));
+          setUrgentAlert({ count: brandNew.length, topSubject: brandNew[0].subject });
+          if (
+            settings.browserNotifications &&
+            typeof Notification !== 'undefined' &&
+            Notification.permission === 'granted'
+          ) {
+            new Notification(
+              `MailPulse Urgent: ${brandNew.length} important email${brandNew.length === 1 ? '' : 's'}`,
+              {
+                body: `${cleanSenderName(brandNew[0].from)}: ${brandNew[0].subject}`,
+              }
+            );
+          }
+        }
+      } catch {
+        // Silent watcher never interrupts active UI
       }
-    }, 60_000);
+    };
 
-    return () => window.clearInterval(timer);
-  }, [bootstrapped, token, uid, isDigestRunning, settings, handleRunDigest]);
+    const timer = window.setInterval(() => {
+      void checkUrgentSilently();
+    }, 3 * 60 * 1000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkUrgentSilently();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [bootstrapped, token, uid, settings, filters]);
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
@@ -488,13 +589,22 @@ export default function App() {
         history: historyPayload,
         filters,
         templates,
+        memories,
+        resumes: storedResumes,
         userBio: settings.userBio,
+        lastCheckedAt: settings.lastDigestAt || undefined,
         activeEmailId: focusedId,
+        userEmail: user?.email || undefined,
       });
 
       setActiveEmailContext(null);
 
-      await createChatMessage(uid, {
+      if (aiRes.checkedFreshAtIso) {
+        await recordLastDigestAt(uid, aiRes.checkedFreshAtIso);
+        setUrgentAlert(null);
+      }
+
+      const assistantMsgId = await createChatMessage(uid, {
         role: 'assistant',
         content: aiRes.reply,
         actionKind: aiRes.actionKind,
@@ -510,6 +620,47 @@ export default function App() {
         relatedEmails: aiRes.relatedEmails,
       });
 
+      if (aiRes.contactLeads && aiRes.contactLeads.length > 0) {
+        setContactLeadsByMessage((prev) => ({
+          ...prev,
+          [assistantMsgId]: aiRes.contactLeads!,
+        }));
+      }
+
+      if (aiRes.draft?.replyToMessageId) {
+        const replyId = aiRes.draft.replyToMessageId;
+        setDraftReplyIdsByMessage((prev) => ({
+          ...prev,
+          [assistantMsgId]: replyId,
+        }));
+      }
+
+      if (aiRes.draft?.attachmentResumeName) {
+        const matched = findMatchingResume(storedResumes, aiRes.draft.attachmentResumeName);
+        if (matched) {
+          setDraftResumeIdByMessage((prev) => ({
+            ...prev,
+            [assistantMsgId]: matched.id,
+          }));
+        }
+      }
+
+      if (aiRes.savedMemories && aiRes.savedMemories.length > 0) {
+        for (const mem of aiRes.savedMemories) {
+          const saved = await addUserMemory(uid, {
+            kind: mem.kind,
+            title: mem.title,
+            content: mem.content,
+            source: 'chat',
+          });
+          if (saved.storedIn === 'local') {
+            setMemorySyncMode('local');
+            setMemories((prev) => [saved.item, ...prev]);
+          }
+        }
+        showToast(`Saved ${aiRes.savedMemories.length} memory item(s)`);
+      }
+
       if (aiRes.suggestedFilter && aiRes.suggestedFilter.matchValue) {
         setPendingSuggestedFilter(aiRes.suggestedFilter);
       }
@@ -518,6 +669,143 @@ export default function App() {
     } finally {
       setIsChatSending(false);
     }
+  };
+
+  const handleUploadResume = async (file: File, customName?: string) => {
+    if (!token || !uid || isUploadingResume) return;
+    if (file.size > 4 * 1024 * 1024) {
+      showToast('Resume file must be 4 MB or smaller.', 'error');
+      return;
+    }
+
+    const defaultLabel = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'My Resume';
+    const chosenName =
+      customName?.trim() ||
+      window.prompt('Name this resume (so AI can attach it by name, e.g. "Backend Resume"):', defaultLabel)?.trim() ||
+      defaultLabel;
+
+    const ext = file.name.toLowerCase();
+    const mimeType =
+      file.type === 'application/pdf' || ext.endsWith('.pdf')
+        ? 'application/pdf'
+        : ext.endsWith('.md')
+          ? 'text/markdown'
+          : 'text/plain';
+
+    setIsUploadingResume(true);
+    try {
+      let base64Data = '';
+      let textContent = '';
+
+      if (mimeType === 'application/pdf') {
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        const chunkSize = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunkSize) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+        }
+        base64Data = btoa(binary);
+      } else {
+        textContent = await file.text();
+        const bytes = new TextEncoder().encode(textContent);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        base64Data = btoa(binary);
+      }
+
+      const parsed = await parseResumeDocument({
+        fileName: file.name,
+        mimeType,
+        base64Data,
+        textContent,
+      });
+
+      const resumeRecord: StoredResume = {
+        id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        userId: uid,
+        name: chosenName.slice(0, 80),
+        fileName: file.name,
+        mimeType,
+        base64Data,
+        sizeBytes: file.size,
+        extractedSummary: parsed.summaryBio || parsed.memoryContent.slice(0, 300),
+        createdAt: Date.now(),
+      };
+      await saveStoredResume(resumeRecord);
+      setStoredResumes((prev) => [resumeRecord, ...prev]);
+
+      const saved = await addUserMemory(uid, {
+        kind: 'resume',
+        title: `Resume: ${chosenName}`,
+        content: parsed.memoryContent,
+        source: 'upload',
+      });
+      if (saved.storedIn === 'local') {
+        setMemorySyncMode('local');
+        setMemories((prev) => [saved.item, ...prev]);
+      }
+
+      const extractedLinks = [
+        parsed.portfolioUrl ? `Portfolio: ${parsed.portfolioUrl}` : '',
+        parsed.githubUrl ? `GitHub: ${parsed.githubUrl}` : '',
+        parsed.linkedinUrl ? `LinkedIn: ${parsed.linkedinUrl}` : '',
+      ].filter(Boolean);
+
+      if (extractedLinks.length > 0) {
+        const linkSaved = await addUserMemory(uid, {
+          kind: 'fact',
+          title: `Links from ${chosenName}`,
+          content: extractedLinks.join('\n'),
+          source: 'upload',
+        });
+        if (linkSaved.storedIn === 'local') {
+          setMemorySyncMode('local');
+          setMemories((prev) => [linkSaved.item, ...prev]);
+        }
+      }
+
+      if (!settings.userBio.trim() && parsed.summaryBio) {
+        await updateUserSettings(uid, { userBio: parsed.summaryBio });
+      }
+
+      await createChatMessage(uid, {
+        role: 'assistant',
+        content: `Saved named resume **${chosenName}** (\`${file.name}\`) — ready to attach as a real PDF/TXT in outgoing emails.\n\n- **Skills:** ${parsed.skills.slice(0, 10).join(', ') || 'See saved resume'}\n- **Target roles:** ${parsed.targetRoles.join(', ') || 'Engineering'}${extractedLinks.length > 0 ? `\n- **Links saved:** ${extractedLinks.join(' · ')}` : ''}`,
+      });
+      showToast(`Saved "${chosenName}" for email attachments`);
+    } catch (err) {
+      handleApiError(err, 'Failed to parse resume file.');
+    } finally {
+      setIsUploadingResume(false);
+    }
+  };
+
+  const handleDeleteResume = async (id: string) => {
+    await deleteStoredResume(id);
+    setStoredResumes((prev) => prev.filter((r) => r.id !== id));
+    showToast('Removed resume');
+  };
+
+  const handleDraftContactLead = (lead: ContactLead) => {
+    setActiveTab('chat');
+    const recipientInfo = lead.email
+      ? `their email is ${lead.email}`
+      : `no public email was listed — draft for ${lead.companyDomain || lead.company} and leave To ready to edit`;
+    const resumeHint =
+      storedResumes.length > 0
+        ? ` Attach my best matching saved resume (${storedResumes.map((r) => `"${r.name}"`).join(', ')}) and include my Portfolio, GitHub, and LinkedIn links from memory.`
+        : ' Include my Portfolio, GitHub, and LinkedIn links from memory.';
+    void handleSendMessage(
+      `Draft a crisp, personalized cold outreach email to ${lead.name} (${lead.title} at ${lead.company}, ${lead.location}; ${recipientInfo}) grounded strictly in my saved resume and outreach templates.${resumeHint}`
+    );
+  };
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice.catch(() => null);
+    setDeferredInstallPrompt(null);
   };
 
   const handleOpenEmail = async (emailId: string) => {
@@ -570,6 +858,7 @@ export default function App() {
           body: pendingConfirm.body,
           threadId: pendingConfirm.threadId,
           replyToMessageId: pendingConfirm.replyToMessageId,
+          attachment: pendingConfirm.attachment,
         });
 
         if (pendingConfirm.messageId) {
@@ -641,9 +930,9 @@ export default function App() {
     [inboxEmails]
   );
 
-  const nextDigestLabel = useMemo(
-    () => formatNextDigest(settings.lastDigestAt, settings.digestIntervalHours, nowMs),
-    [settings.lastDigestAt, settings.digestIntervalHours, nowMs]
+  const lastCheckedLabel = useMemo(
+    () => formatLastChecked(settings.lastDigestAt, nowMs),
+    [settings.lastDigestAt, nowMs]
   );
 
   if (!authReady) {
@@ -723,20 +1012,18 @@ export default function App() {
             })}
           </nav>
 
-          {/* Scheduled Digest Summary Box */}
+          {/* Fresh Mail Check + Live AI Quota */}
           <div className="p-4 rounded-2xl bg-[#F6F7F9] space-y-3">
             <div className="space-y-0.5">
-              <p className="text-xs font-semibold text-slate-900">
-                Every {settings.digestIntervalHours}h Briefing
-              </p>
+              <p className="text-xs font-semibold text-slate-900">Fresh Mail Recall</p>
               <p className="text-xs text-slate-500 font-mono tabular-nums">
-                Next check: {nextDigestLabel}
+                Last check: {lastCheckedLabel}
               </p>
             </div>
             <button
               type="button"
               disabled={isDigestRunning}
-              onClick={() => void handleRunDigest(false)}
+              onClick={() => void handleCheckFreshMail()}
               className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {isDigestRunning ? (
@@ -744,8 +1031,19 @@ export default function App() {
               ) : (
                 <Clock className="w-3.5 h-3.5" />
               )}
-              Run Digest Now
+              Check Fresh Mail
             </button>
+            <div className="pt-2 border-t border-slate-200/70 space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-500 font-medium">AI Quota Today</span>
+                <span className="font-mono tabular-nums text-slate-700 font-semibold">
+                  {quota.requestsToday}/{quota.dailyRequestLimit}
+                </span>
+              </div>
+              <p className="text-[10px] font-mono tabular-nums text-slate-400">
+                {quota.totalTokensToday.toLocaleString()} tokens used
+              </p>
+            </div>
           </div>
         </div>
 
@@ -770,15 +1068,20 @@ export default function App() {
       </aside>
 
       {/* Mobile Compact Top App Bar (52px <= 15% cap with bottom nav) */}
-      <header className="lg:hidden h-[52px] shrink-0 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 flex items-center justify-between gap-3 z-30">
-        <span className="text-base font-bold tracking-tight text-slate-900 font-display whitespace-nowrap shrink-0">
-          MailPulse
-        </span>
+      <header className="lg:hidden h-[52px] shrink-0 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 flex items-center justify-between gap-2 z-30">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-base font-bold tracking-tight text-slate-900 font-display whitespace-nowrap shrink-0">
+            MailPulse
+          </span>
+          <span className="text-[10px] font-mono tabular-nums px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 whitespace-nowrap">
+            {quota.requestsToday}/{quota.dailyRequestLimit} AI
+          </span>
+        </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             disabled={isDigestRunning}
-            onClick={() => void handleRunDigest(false)}
+            onClick={() => void handleCheckFreshMail()}
             className="min-h-[36px] px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             {isDigestRunning ? (
@@ -786,7 +1089,7 @@ export default function App() {
             ) : (
               <Clock className="w-3.5 h-3.5" />
             )}
-            Digest
+            Fresh
           </button>
           <button
             type="button"
@@ -802,11 +1105,36 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
         <div className="flex-1 flex flex-col min-h-0 min-w-0">
+          {urgentAlert && (
+            <div className="bg-blue-600 text-white px-4 py-2 text-xs flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleCheckFreshMail()}
+                className="text-left font-medium truncate cursor-pointer hover:underline"
+              >
+                Urgent mail arrived ({urgentAlert.count}): {urgentAlert.topSubject} — Tap to review in chat
+              </button>
+              <button
+                type="button"
+                onClick={() => setUrgentAlert(null)}
+                className="text-blue-100 hover:text-white font-semibold shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {activeTab === 'chat' && (
             <ChatView
               messages={messages}
               isSending={isChatSending}
               isDigestRunning={isDigestRunning}
+              isUploadingResume={isUploadingResume}
+              memoryCount={memories.filter((m) => m.active).length}
+              storedResumes={storedResumes}
+              draftResumeIdByMessage={draftResumeIdByMessage}
+              contactLeadsByMessage={contactLeadsByMessage}
+              quota={quota}
               draftInput={draftInput}
               onDraftInputChange={setDraftInput}
               activeEmailContext={activeEmailContext}
@@ -820,8 +1148,10 @@ export default function App() {
               }}
               onDismissSuggestedFilter={() => setPendingSuggestedFilter(null)}
               onSendMessage={(text) => void handleSendMessage(text)}
-              onRunDigest={() => void handleRunDigest(false)}
-              onReviewSendDraft={(msgId, to, subject, body, threadId) =>
+              onUploadResume={(file) => void handleUploadResume(file)}
+              onDraftContactLead={handleDraftContactLead}
+              onCheckFreshMail={() => void handleCheckFreshMail()}
+              onReviewSendDraft={(msgId, to, subject, body, threadId, attachment) =>
                 setPendingConfirm({
                   type: 'send_email',
                   messageId: msgId,
@@ -829,6 +1159,8 @@ export default function App() {
                   subject,
                   body,
                   threadId,
+                  replyToMessageId: draftReplyIdsByMessage[msgId],
+                  attachment,
                 })
               }
               onReviewTrashCleanup={(msgId, emails) =>
@@ -841,8 +1173,7 @@ export default function App() {
               onDismissProposal={(msgId) => void handleDismissProposal(msgId)}
               onOpenEmail={(id) => void handleOpenEmail(id)}
               onQuickReplyEmail={handleReplyInChat}
-              digestIntervalHours={settings.digestIntervalHours}
-              nextDigestLabel={nextDigestLabel}
+              lastCheckedLabel={lastCheckedLabel}
               onClearChat={() => void handleClearChat()}
             />
           )}
@@ -893,6 +1224,41 @@ export default function App() {
               settings={settings}
               filters={filters}
               digests={digests}
+              memories={memories}
+              storedResumes={storedResumes}
+              quota={quota}
+              memorySyncMode={memorySyncMode}
+              isUploadingResume={isUploadingResume}
+              canInstallPwa={Boolean(deferredInstallPrompt)}
+              isPwaInstalled={isPwaInstalled}
+              onInstallPwa={() => void handleInstallPwa()}
+              onResetQuota={() => setQuota(resetAiQuotaToday())}
+              onUploadResume={(file, customName) => void handleUploadResume(file, customName)}
+              onDeleteResume={handleDeleteResume}
+              onAddMemory={async (input) => {
+                if (!uid) return;
+                const res = await addUserMemory(uid, { ...input, source: 'manual' });
+                if (res.storedIn === 'local') {
+                  setMemorySyncMode('local');
+                  setMemories((prev) => [res.item, ...prev]);
+                }
+              }}
+              onToggleMemory={async (id, active) => {
+                if (!uid) return;
+                const mode = await toggleUserMemory(uid, id, active);
+                if (mode === 'local') {
+                  setMemorySyncMode('local');
+                  setMemories((prev) => prev.map((m) => (m.id === id ? { ...m, active } : m)));
+                }
+              }}
+              onDeleteMemory={async (id) => {
+                if (!uid) return;
+                const mode = await deleteUserMemory(uid, id);
+                if (mode === 'local') {
+                  setMemorySyncMode('local');
+                  setMemories((prev) => prev.filter((m) => m.id !== id));
+                }
+              }}
               onSaveSettings={async (updates) => {
                 if (!uid) return;
                 await updateUserSettings(uid, updates);
@@ -915,7 +1281,7 @@ export default function App() {
                 if (!uid) return;
                 await deleteSenderFilter(uid, id);
               }}
-              onRunDigestNow={() => void handleRunDigest(false)}
+              onCheckFreshMailNow={() => void handleCheckFreshMail()}
               isDigestRunning={isDigestRunning}
             />
           )}

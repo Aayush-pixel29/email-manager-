@@ -299,6 +299,49 @@
         }
       },
       "required": ["userId", "status", "summary", "importantCount", "cleanupCount", "estimatedKbSaved", "createdAt"]
+    },
+    "UserMemory": {
+      "title": "UserMemory",
+      "description": "Persistent AI chat memory including uploaded resume facts, target roles, projects, and outreach preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["resume", "preference", "project", "target_role", "contact_note", "fact"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "source": {
+          "type": "string",
+          "enum": ["upload", "chat", "manual"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "kind", "title", "content", "source", "active", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -325,6 +368,10 @@
     "/users/{userId}/digests/{digestId}": {
       "schema": { "$ref": "#/entities/DigestReport" },
       "description": "Log of scheduled 3-4 hour AI inbox digest reports."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/UserMemory" },
+      "description": "Persistent AI chat memory and extracted resume facts."
     }
   }
 }

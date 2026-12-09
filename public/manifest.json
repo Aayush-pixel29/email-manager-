@@ -1,0 +1,19 @@
+{
+  "name": "MailPulse — AI Email Manager",
+  "short_name": "MailPulse",
+  "description": "Mobile-first AI chat email manager for Gmail with scheduled digests, delayed mail alerts, resume memory, and founder outreach.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F6F7F9",
+  "theme_color": "#2563EB",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

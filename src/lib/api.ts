@@ -1,104 +1,76 @@
+import {
+  gmailFetchMessages,
+  gmailFetchSingleMessage,
+  gmailModifyMessage,
+  gmailSendMessage,
+  gmailTrashMessages,
+  GmailAuthExpiredError,
+} from './gmailClient';
+import { aiChat, aiParseResume, aiRunFreshCheck } from './aiClient';
 import type {
   AiChatResponse,
   AiDigestResponse,
   ChatMessageDoc,
+  EmailAttachment,
   GmailFullMessage,
   GmailMessageItem,
   OutreachTemplate,
   SenderFilter,
+  StoredResume,
+  UserMemoryDoc,
 } from '../types/mail';
 
-export class AuthExpiredError extends Error {
-  constructor(message = 'Your Gmail session expired. Please reconnect your Google account.') {
-    super(message);
-    this.name = 'AuthExpiredError';
-  }
-}
-
-async function apiFetch<T>(url: string, token: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...(init?.headers ?? {}),
-    },
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401 || data?.code === 'GMAIL_AUTH_EXPIRED') {
-    throw new AuthExpiredError(data?.error);
-  }
-  if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
-  }
-  return data as T;
-}
+export const AuthExpiredError = GmailAuthExpiredError;
 
 export async function fetchInbox(
   token: string,
   options: { maxResults?: number; query?: string; filters?: SenderFilter[] }
 ): Promise<GmailMessageItem[]> {
-  const data = await apiFetch<{ messages: GmailMessageItem[] }>('/api/gmail/inbox', token, {
-    method: 'POST',
-    body: JSON.stringify(options),
-  });
-  return data.messages ?? [];
+  return gmailFetchMessages(token, options);
 }
 
 export async function fetchEmailDetails(token: string, id: string): Promise<GmailFullMessage> {
-  const data = await apiFetch<{ message: GmailFullMessage }>(
-    `/api/gmail/message/${encodeURIComponent(id)}`,
-    token,
-    { method: 'GET' }
-  );
-  return data.message;
+  return gmailFetchSingleMessage(token, id);
 }
 
 export async function sendGmailMessage(
   token: string,
-  payload: { to: string; subject: string; body: string; threadId?: string; replyToMessageId?: string }
+  payload: {
+    to: string;
+    subject: string;
+    body: string;
+    threadId?: string;
+    replyToMessageId?: string;
+    attachment?: EmailAttachment;
+  }
 ): Promise<{ sent: boolean; id: string; threadId: string }> {
-  return apiFetch('/api/gmail/send', token, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return gmailSendMessage(token, payload);
 }
 
 export async function trashGmailMessages(
   token: string,
   emailIds: string[]
 ): Promise<{ trashedIds: string[]; failedIds: string[] }> {
-  return apiFetch('/api/gmail/trash', token, {
-    method: 'POST',
-    body: JSON.stringify({ emailIds }),
-  });
+  return gmailTrashMessages(token, emailIds);
 }
 
 export async function modifyGmailMessage(
   token: string,
   payload: { messageId: string; removeLabelIds?: string[]; addLabelIds?: string[] }
 ): Promise<{ updated: boolean }> {
-  return apiFetch('/api/gmail/modify', token, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return gmailModifyMessage(token, payload);
 }
 
-export async function runAiDigest(
+export async function runFreshMailCheck(
   token: string,
   payload: {
-    intervalHours: number;
+    sinceIso?: string;
     filters: SenderFilter[];
     suggestCleanup: boolean;
     sendBriefStatusWhenQuiet: boolean;
-    lastDigestAt?: string;
   }
 ): Promise<AiDigestResponse> {
-  return apiFetch('/api/ai/digest', token, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return aiRunFreshCheck(token, payload);
 }
 
 export async function sendAiChat(
@@ -108,12 +80,31 @@ export async function sendAiChat(
     history: Array<Pick<ChatMessageDoc, 'role' | 'content'>>;
     filters: SenderFilter[];
     templates: OutreachTemplate[];
+    memories: UserMemoryDoc[];
+    resumes: StoredResume[];
     userBio: string;
+    lastCheckedAt?: string;
     activeEmailId?: string;
+    userEmail?: string;
   }
 ): Promise<AiChatResponse> {
-  return apiFetch('/api/ai/chat', token, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return aiChat(token, payload);
+}
+
+export async function parseResumeDocument(payload: {
+  fileName: string;
+  mimeType: string;
+  base64Data?: string;
+  textContent?: string;
+}): Promise<{
+  title: string;
+  summaryBio: string;
+  memoryContent: string;
+  skills: string[];
+  targetRoles: string[];
+  portfolioUrl: string;
+  githubUrl: string;
+  linkedinUrl: string;
+}> {
+  return aiParseResume(payload);
 }
