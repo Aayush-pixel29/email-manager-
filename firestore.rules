@@ -1,0 +1,332 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Master Gate: Verify parent user document exists and belongs to caller
+    function hasValidUserRoot(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.userId == request.auth.uid;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidTimeHHMM(val) {
+      return val is string && val.size() == 5 && val.matches('^[0-2][0-9]:[0-5][0-9]$');
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['userId', 'displayName', 'email', 'seededTemplates', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'displayName', 'email', 'seededTemplates', 'createdAt', 'updatedAt']) &&
+        data.userId == request.auth.uid &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        isValidString(data.displayName, 0, 120) &&
+        isValidString(data.email, 3, 254) &&
+        data.seededTemplates is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'digestIntervalHours', 'quietHoursEnabled', 'quietStart', 'quietEnd',
+          'sendBriefStatusWhenQuiet', 'suggestCleanupInDigest', 'browserNotifications',
+          'userBio', 'lastDigestAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'digestIntervalHours', 'quietHoursEnabled', 'quietStart', 'quietEnd',
+          'sendBriefStatusWhenQuiet', 'suggestCleanupInDigest', 'browserNotifications',
+          'userBio', 'lastDigestAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId == request.auth.uid &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.digestIntervalHours is int &&
+        data.digestIntervalHours >= 1 &&
+        data.digestIntervalHours <= 24 &&
+        data.quietHoursEnabled is bool &&
+        isValidTimeHHMM(data.quietStart) &&
+        isValidTimeHHMM(data.quietEnd) &&
+        data.sendBriefStatusWhenQuiet is bool &&
+        data.suggestCleanupInDigest is bool &&
+        data.browserNotifications is bool &&
+        isValidString(data.userBio, 0, 1200) &&
+        isValidString(data.lastDigestAt, 0, 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSenderFilter(data, userId) {
+      return data.keys().hasAll(['userId', 'label', 'matchType', 'matchValue', 'action', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'label', 'matchType', 'matchValue', 'action', 'active', 'createdAt', 'updatedAt']) &&
+        data.userId == request.auth.uid &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        isValidString(data.label, 1, 100) &&
+        data.matchType in ['email', 'domain', 'keyword'] &&
+        isValidString(data.matchValue, 1, 200) &&
+        data.action in ['priority', 'cleanup', 'mute'] &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOutreachTemplate(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'category', 'subject', 'body', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'title', 'category', 'subject', 'body', 'createdAt', 'updatedAt']) &&
+        data.userId == request.auth.uid &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        isValidString(data.title, 1, 120) &&
+        data.category in ['recruiter', 'referral', 'follow_up', 'cold_pitch', 'custom'] &&
+        isValidString(data.subject, 1, 200) &&
+        isValidString(data.body, 1, 4000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    function isValidEmailSummaryList(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (
+          arr[0] is map &&
+          arr[0].keys().hasOnly(['id', 'threadId', 'from', 'subject', 'snippet', 'date', 'sizeEstimate', 'category']) &&
+          arr[0].id is string && arr[0].id.size() <= 128
+        ));
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'role', 'content', 'actionKind', 'actionStatus',
+          'draftTo', 'draftSubject', 'draftBody', 'draftThreadId',
+          'relatedEmailIds', 'relatedEmails', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'role', 'content', 'actionKind', 'actionStatus',
+          'draftTo', 'draftSubject', 'draftBody', 'draftThreadId',
+          'relatedEmailIds', 'relatedEmails', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId == request.auth.uid &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.role in ['user', 'assistant', 'digest'] &&
+        isValidString(data.content, 1, 12000) &&
+        data.actionKind in ['none', 'send_draft', 'trash_emails', 'email_list'] &&
+        data.actionStatus in ['none', 'pending', 'approved', 'dismissed'] &&
+        isValidString(data.draftTo, 0, 250) &&
+        isValidString(data.draftSubject, 0, 250) &&
+        isValidString(data.draftBody, 0, 8000) &&
+        isValidString(data.draftThreadId, 0, 128) &&
+        isValidStringList(data.relatedEmailIds, 20) &&
+        isValidEmailSummaryList(data.relatedEmails, 15) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDigestReport(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'status', 'summary', 'importantCount', 'cleanupCount', 'estimatedKbSaved', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'status', 'summary', 'importantCount', 'cleanupCount', 'estimatedKbSaved', 'createdAt'
+        ]) &&
+        data.userId == request.auth.uid &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.status in ['important', 'all_clear'] &&
+        isValidString(data.summary, 1, 6000) &&
+        data.importantCount is int && data.importantCount >= 0 && data.importantCount <= 500 &&
+        data.cleanupCount is int && data.cleanupCount >= 0 && data.cleanupCount <= 500 &&
+        data.estimatedKbSaved is int && data.estimatedKbSaved >= 0 && data.estimatedKbSaved <= 10000000 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Match Blocks ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId) && (resource == null || existing().userId == request.auth.uid);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Update display name or template seed flag
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'seededTemplates', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['seededTemplates', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        );
+      allow delete: if false;
+
+      match /settings/{settingsId} {
+        allow get: if isOwner(userId) && isValidId(settingsId) && hasValidUserRoot(userId) && (resource == null || existing().userId == request.auth.uid);
+        allow list: if isOwner(userId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(settingsId) &&
+          isValidUserSettings(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(settingsId) &&
+          isValidUserSettings(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId) &&
+          (
+            // Action: Update digest & notification preferences
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'digestIntervalHours', 'quietHoursEnabled', 'quietStart', 'quietEnd',
+              'sendBriefStatusWhenQuiet', 'suggestCleanupInDigest', 'browserNotifications',
+              'userBio', 'updatedAt'
+            ]) ||
+            // Action: Record latest digest timestamp
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastDigestAt', 'updatedAt'])
+          );
+        allow delete: if false;
+      }
+
+      match /filters/{filterId} {
+        allow get: if isOwner(userId) && isValidId(filterId) && hasValidUserRoot(userId) && (resource == null || existing().userId == request.auth.uid);
+        allow list: if isOwner(userId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(filterId) &&
+          isValidSenderFilter(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(filterId) &&
+          isValidSenderFilter(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId) &&
+          (
+            // Action: Toggle filter active state
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+            // Action: Edit filter details
+            incoming().diff(existing()).affectedKeys().hasOnly(['label', 'matchType', 'matchValue', 'action', 'active', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(filterId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+      }
+
+      match /templates/{templateId} {
+        allow get: if isOwner(userId) && isValidId(templateId) && hasValidUserRoot(userId) && (resource == null || existing().userId == request.auth.uid);
+        allow list: if isOwner(userId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(templateId) &&
+          isValidOutreachTemplate(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(templateId) &&
+          isValidOutreachTemplate(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId) &&
+          (
+            // Action: Edit outreach template
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'subject', 'body', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(templateId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+      }
+
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId) && hasValidUserRoot(userId) && (resource == null || existing().userId == request.auth.uid);
+        allow list: if isOwner(userId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidUserRoot(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().role == existing().role &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().actionStatus == 'pending' &&
+          hasValidUserRoot(userId) &&
+          (
+            // Action: Edit draft content before approving
+            (
+              incoming().actionStatus == 'pending' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['draftTo', 'draftSubject', 'draftBody', 'updatedAt'])
+            ) ||
+            // Action: Approve or dismiss pending AI proposal (Terminal State)
+            (
+              incoming().actionStatus in ['approved', 'dismissed'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['actionStatus', 'draftTo', 'draftSubject', 'draftBody', 'updatedAt'])
+            )
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(messageId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+      }
+
+      match /digests/{digestId} {
+        allow get: if isOwner(userId) && isValidId(digestId) && hasValidUserRoot(userId) && (resource == null || existing().userId == request.auth.uid);
+        allow list: if isOwner(userId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(digestId) &&
+          isValidDigestReport(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          hasValidUserRoot(userId);
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(digestId) && hasValidUserRoot(userId) && existing().userId == request.auth.uid;
+      }
+    }
+  }
+}

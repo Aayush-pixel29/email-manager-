@@ -1,0 +1,330 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Root user profile document for MailPulse account isolation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "seededTemplates": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "displayName", "email", "seededTemplates", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Custom notification, 3-4 hour digest schedule, storage cleanup, and outreach bio settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "digestIntervalHours": {
+          "type": "integer",
+          "description": "Hours between scheduled AI inbox digests (1-24)."
+        },
+        "quietHoursEnabled": {
+          "type": "boolean"
+        },
+        "quietStart": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "quietEnd": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "sendBriefStatusWhenQuiet": {
+          "type": "boolean"
+        },
+        "suggestCleanupInDigest": {
+          "type": "boolean"
+        },
+        "browserNotifications": {
+          "type": "boolean"
+        },
+        "userBio": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "lastDigestAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "digestIntervalHours",
+        "quietHoursEnabled",
+        "quietStart",
+        "quietEnd",
+        "sendBriefStatusWhenQuiet",
+        "suggestCleanupInDigest",
+        "browserNotifications",
+        "userBio",
+        "lastDigestAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SenderFilter": {
+      "title": "SenderFilter",
+      "description": "Custom rule for priority senders, storage cleanup targets, or muted senders.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "matchType": {
+          "type": "string",
+          "enum": ["email", "domain", "keyword"]
+        },
+        "matchValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "action": {
+          "type": "string",
+          "enum": ["priority", "cleanup", "mute"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "label", "matchType", "matchValue", "action", "active", "createdAt", "updatedAt"]
+    },
+    "OutreachTemplate": {
+      "title": "OutreachTemplate",
+      "description": "Reusable cold outreach or recruiter email template.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["recruiter", "referral", "follow_up", "cold_pitch", "custom"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "title", "category", "subject", "body", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Conversational message or scheduled AI digest entry in the chat email interface.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant", "digest"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "actionKind": {
+          "type": "string",
+          "enum": ["none", "send_draft", "trash_emails", "email_list"]
+        },
+        "actionStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "approved", "dismissed"]
+        },
+        "draftTo": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "draftSubject": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "draftBody": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "draftThreadId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "relatedEmailIds": {
+          "type": "array",
+          "description": "Bounded list of Gmail message IDs (max 20)."
+        },
+        "relatedEmails": {
+          "type": "array",
+          "description": "Bounded list of lightweight Gmail email summary objects (max 15)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "role",
+        "content",
+        "actionKind",
+        "actionStatus",
+        "draftTo",
+        "draftSubject",
+        "draftBody",
+        "draftThreadId",
+        "relatedEmailIds",
+        "relatedEmails",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DigestReport": {
+      "title": "DigestReport",
+      "description": "Historical record of periodic 3-4 hour AI inbox digest runs.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["important", "all_clear"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "importantCount": {
+          "type": "integer"
+        },
+        "cleanupCount": {
+          "type": "integer"
+        },
+        "estimatedKbSaved": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "status", "summary", "importantCount", "cleanupCount", "estimatedKbSaved", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated root user profile document."
+    },
+    "/users/{userId}/settings/{settingsId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "User notification, digest schedule, and AI outreach bio preferences."
+    },
+    "/users/{userId}/filters/{filterId}": {
+      "schema": { "$ref": "#/entities/SenderFilter" },
+      "description": "Custom priority sender, cleanup, and mute filters."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/OutreachTemplate" },
+      "description": "Cold outreach and recruiter email templates."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "AI chat email management history and pending approval cards."
+    },
+    "/users/{userId}/digests/{digestId}": {
+      "schema": { "$ref": "#/entities/DigestReport" },
+      "description": "Log of scheduled 3-4 hour AI inbox digest reports."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "MailPulse",
+  "description": "Mobile-first AI chat email manager for Gmail with scheduled digests, priority sender filters, storage cleanup, and recruiter cold-outreach templates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
