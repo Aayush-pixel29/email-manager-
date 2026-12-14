@@ -16,7 +16,7 @@ export async function fetchGithubRepos(usernameOrUrl: string): Promise<GithubRep
   }
 
   const res = await fetch(
-    `https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=30`,
+    `https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=100`,
     {
       headers: {
         Accept: 'application/vnd.github+json',
@@ -36,7 +36,6 @@ export async function fetchGithubRepos(usernameOrUrl: string): Promise<GithubRep
 
   return data
     .filter((repo) => repo && !repo.fork)
-    .slice(0, 25)
     .map((repo) => ({
       id: Number(repo.id),
       name: String(repo.name || ''),

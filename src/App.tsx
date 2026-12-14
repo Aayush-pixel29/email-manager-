@@ -846,19 +846,17 @@ export default function App() {
     [uid, isSyncingGithub, contactProfile, handleSaveContactProfile, showToast, handleApiError]
   );
 
-  const handleUploadResume = async (file: File, customName?: string, targetRole?: string) => {
+  const handleUploadResume = async (
+    file: File,
+    customName?: string,
+    targetRole?: string,
+    postToChat = false
+  ) => {
     if (!token || !uid || isUploadingResume) return;
-    if (storedResumes.length >= 15) {
-      showToast('You can store up to 15 named resumes. Delete an older one first.', 'error');
-      return;
-    }
     if (file.size > 4 * 1024 * 1024) {
       showToast('Resume file must be 4 MB or smaller.', 'error');
       return;
     }
-
-    const defaultLabel = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'My Resume';
-    const chosenName = customName?.trim() || defaultLabel;
 
     const ext = file.name.toLowerCase();
     const mimeType =
@@ -901,6 +899,9 @@ export default function App() {
         targetRole,
       });
 
+      const chosenName = (customName?.trim() || parsed.autoResumeName || file.name.replace(/\.[^/.]+$/, '')).slice(0, 80);
+      const detectedRole = targetRole?.trim() || parsed.primaryRole || parsed.targetRoles[0] || 'Software Engineer';
+
       const safeMemoryContent =
         parsed.memoryContent.trim() ||
         parsed.summaryBio.trim() ||
@@ -909,8 +910,8 @@ export default function App() {
       const resumeRecord: StoredResume = {
         id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         userId: uid,
-        name: chosenName.slice(0, 80),
-        targetRole: targetRole?.trim() || parsed.targetRoles[0] || undefined,
+        name: chosenName,
+        targetRole: detectedRole,
         fileName: file.name,
         mimeType,
         base64Data,
@@ -978,11 +979,14 @@ export default function App() {
         await updateUserSettings(uid, { userBio: parsed.summaryBio });
       }
 
-      await createChatMessage(uid, {
-        role: 'assistant',
-        content: `Saved named resume **${chosenName}** (\`${file.name}\`) — **ATS Score: ${parsed.atsReport.score}/100 (${parsed.atsReport.grade})**.\n\n- **Matched ATS Skills:** ${parsed.atsReport.matchedKeywords.slice(0, 8).join(', ') || parsed.skills.slice(0, 8).join(', ') || 'Indexed'}\n- **Missing High-Impact Keywords:** ${parsed.atsReport.missingKeywords.slice(0, 6).join(', ') || 'None'}\n- **Target roles:** ${parsed.targetRoles.join(', ') || 'Engineering'}${extractedLinks.length > 0 ? `\n- **Auto-extracted contact/links:** ${extractedLinks.join(' · ')}` : ''}`,
-      });
-      showToast(`Saved "${chosenName}" (ATS ${parsed.atsReport.score}/100)`);
+      // Only post to Chat when uploaded directly from the Chat tab — keep Resumes tab silent in Chat!
+      if (postToChat) {
+        await createChatMessage(uid, {
+          role: 'assistant',
+          content: `Saved **${chosenName}** (\`${file.name}\`) — **Role:** ${detectedRole} · **ATS Score: ${parsed.atsReport.score}/100 (${parsed.atsReport.grade})**.\n\n- **Matched ATS Skills:** ${parsed.atsReport.matchedKeywords.slice(0, 8).join(', ') || parsed.skills.slice(0, 8).join(', ') || 'Indexed'}\n- **Missing Keywords:** ${parsed.atsReport.missingKeywords.slice(0, 6).join(', ') || 'None'}${extractedLinks.length > 0 ? `\n- **Links saved to AI brain:** ${extractedLinks.join(' · ')}` : ''}`,
+        });
+      }
+      showToast(`Indexed "${chosenName}" (${detectedRole} · ATS ${parsed.atsReport.score}/100)`);
     } catch (err) {
       handleApiError(err, 'Failed to parse resume file.');
     } finally {
@@ -995,10 +999,10 @@ export default function App() {
     customName?: string,
     targetRole?: string
   ) => {
-    const list = Array.from(files).slice(0, Math.max(1, 15 - storedResumes.length));
+    const list = Array.from(files);
     for (let i = 0; i < list.length; i++) {
       const label = customName ? (list.length > 1 ? `${customName} (${i + 1})` : customName) : undefined;
-      await handleUploadResume(list[i], label, targetRole);
+      await handleUploadResume(list[i], label, targetRole, false);
     }
   };
 
@@ -1437,7 +1441,7 @@ export default function App() {
                 setPendingSuggestedMemories((prev) => prev.filter((_, i) => i !== index))
               }
               onSendMessage={(text) => void handleSendMessage(text)}
-              onUploadResume={(file) => void handleUploadResume(file)}
+              onUploadResume={(file) => void handleUploadResume(file, undefined, undefined, true)}
               onDraftContactLead={handleDraftContactLead}
               onCheckFreshMail={() => void handleCheckFreshMail()}
               onReviewSendDraft={(msgId, to, subject, body, threadId, attachment) =>

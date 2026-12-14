@@ -49,6 +49,7 @@ export const ResumesView: React.FC<ResumesViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [resumeName, setResumeName] = useState('');
   const [targetRole, setTargetRole] = useState('');
+  const [repoSearch, setRepoSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [profileDraft, setProfileDraft] = useState<CandidateContactProfile>(contactProfile);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -87,7 +88,7 @@ export const ResumesView: React.FC<ResumesViewProps> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900">Resumes, ATS & GitHub RAG</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Upload up to 15 named resumes for ATS scoring + RAG retrieval, sync GitHub repos, and auto-attach PDFs in outreach.
+            Upload unlimited resumes — AI detects the exact role (SDE, AI, Backend, FDE, Full-Stack), scores like HR/Google ATS, auto-names each resume, and indexes into RAG silently without cluttering Chat.
           </p>
         </div>
         {savedNotice && (
@@ -127,10 +128,10 @@ export const ResumesView: React.FC<ResumesViewProps> = ({
                 <Award className="w-5 h-5 text-blue-600 shrink-0" />
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    Named Resume Vault ({resumes.length}/15)
+                    Named Resume Vault ({resumes.length} stored)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Every upload runs through AI ATS scoring, extracts your links automatically, and indexes into RAG so AI picks the best resume to attach.
+                    Leave the name blank to let AI auto-name each resume by its exact role (e.g. "SDE Resume", "AI Engineer Resume") and score it with a strict HR/Google ATS rubric.
                   </p>
                 </div>
               </div>
@@ -155,7 +156,7 @@ export const ResumesView: React.FC<ResumesViewProps> = ({
               />
               <button
                 type="button"
-                disabled={isUploadingResume || resumes.length >= 15}
+                disabled={isUploadingResume}
                 onClick={() => fileInputRef.current?.click()}
                 className="sm:col-span-4 min-h-[42px] px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
@@ -423,49 +424,68 @@ export const ResumesView: React.FC<ResumesViewProps> = ({
             </div>
 
             {githubRepos.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {githubRepos.slice(0, 12).map((repo) => (
-                  <div
-                    key={repo.id}
-                    className="rounded-xl border border-slate-200/80 bg-[#F6F7F9]/60 p-3 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <a
-                        href={sanitizeHttpUrl(repo.url) || '#'}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs font-bold text-slate-900 hover:text-blue-600 truncate flex items-center gap-1"
+              <div className="space-y-3">
+                <input
+                  type="text"
+                  value={repoSearch}
+                  onChange={(e) => setRepoSearch(e.target.value)}
+                  placeholder={`Filter all ${githubRepos.length} synced repositories by name, language, or keyword…`}
+                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F6F7F9] border border-slate-200 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-blue-600"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
+                  {githubRepos
+                    .filter((repo) => {
+                      const q = repoSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        repo.name.toLowerCase().includes(q) ||
+                        repo.description.toLowerCase().includes(q) ||
+                        repo.language.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((repo) => (
+                      <div
+                        key={repo.id}
+                        className="rounded-xl border border-slate-200/80 bg-[#F6F7F9]/60 p-3 space-y-1.5"
                       >
-                        <Code2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                        {repo.name}
-                      </a>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500 shrink-0">
-                        <span>{repo.language}</span>
-                        {repo.stars > 0 && (
-                          <span className="flex items-center gap-0.5 font-mono">
-                            <Star className="w-3 h-3 text-amber-500" />
-                            {repo.stars}
-                          </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <a
+                            href={sanitizeHttpUrl(repo.url) || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-bold text-slate-900 hover:text-blue-600 truncate flex items-center gap-1"
+                          >
+                            <Code2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            {repo.name}
+                          </a>
+                          <div className="flex items-center gap-2 text-[11px] text-slate-500 shrink-0">
+                            <span>{repo.language}</span>
+                            {repo.stars > 0 && (
+                              <span className="flex items-center gap-0.5 font-mono">
+                                <Star className="w-3 h-3 text-amber-500" />
+                                {repo.stars}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
+                          {repo.description || 'Public repository'}
+                        </p>
+                        {sanitizeHttpUrl(repo.homepage) && (
+                          <a
+                            href={sanitizeHttpUrl(repo.homepage)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-1"
+                          >
+                            <Globe className="w-3 h-3" />
+                            Live Demo
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
                         )}
                       </div>
-                    </div>
-                    <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
-                      {repo.description || 'Public repository'}
-                    </p>
-                    {sanitizeHttpUrl(repo.homepage) && (
-                      <a
-                        href={sanitizeHttpUrl(repo.homepage)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-1"
-                      >
-                        <Globe className="w-3 h-3" />
-                        Live Demo
-                        <ExternalLink className="w-2.5 h-2.5" />
-                      </a>
-                    )}
-                  </div>
-                ))}
+                    ))}
+                </div>
               </div>
             )}
           </section>

@@ -104,6 +104,8 @@ export async function parseResumeDocument(payload: {
   targetRole?: string;
 }): Promise<{
   title: string;
+  autoResumeName: string;
+  primaryRole: string;
   summaryBio: string;
   memoryContent: string;
   skills: string[];

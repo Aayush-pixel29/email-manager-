@@ -874,6 +874,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
               disabled={isSending || isDigestRunning}
               onClick={() =>
                 onSendMessage(
+                  'Mine my Naukri, Unstop, LinkedIn, Redrob, and recruiter job emails from the last 30 days. Extract every real job opening & hiring company, match each to my best resume, and tell me which ones to apply or reply to first.'
+                )
+              }
+              className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+              Naukri & Job Alerts
+            </button>
+            <button
+              type="button"
+              disabled={isSending || isDigestRunning}
+              onClick={() =>
+                onSendMessage(
                   'Search the web to find startups in Mumbai and India that raised Seed or Series A funding in the last 6 months and are hiring software/AI engineers, including founders, CTOs, or HR and their public/careers emails.'
                 )
               }
