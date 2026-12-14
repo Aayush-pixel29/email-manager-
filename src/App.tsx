@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
+  Award,
   Clock,
   FileText,
   Inbox,
@@ -36,6 +37,7 @@ import {
   recordLastDigestAt,
   resolveChatProposal,
   saveDigestReport,
+  STARTER_TEMPLATES,
   toggleSenderFilter,
   toggleUserMemory,
   updateOutreachTemplate,
@@ -64,8 +66,10 @@ import {
   saveStoredResume,
 } from './lib/resumeStore';
 import { inferHeuristicCategory } from './lib/gmailClient';
+import { extractGithubUsername, fetchGithubRepos } from './lib/githubClient';
 import type {
   AiQuotaSnapshot,
+  CandidateContactProfile,
   ChatMessageDoc,
   ContactLead,
   DigestReportDoc,
@@ -73,6 +77,7 @@ import type {
   EmailSummary,
   FilterAction,
   FilterMatchType,
+  GithubRepoItem,
   GmailFullMessage,
   GmailMessageItem,
   MemoryKind,
@@ -88,12 +93,13 @@ import type {
 import { SignInScreen } from './components/SignInScreen';
 import { ChatView } from './components/ChatView';
 import { InboxView } from './components/InboxView';
+import { ResumesView } from './components/ResumesView';
 import { TemplatesView } from './components/TemplatesView';
 import { RulesSettingsView } from './components/RulesSettingsView';
 import { ConfirmActionModal, type PendingConfirmAction } from './components/ConfirmActionModal';
 import { EmailDetailSheet } from './components/EmailDetailSheet';
 
-type ActiveTab = 'chat' | 'inbox' | 'templates' | 'rules';
+type ActiveTab = 'chat' | 'inbox' | 'resumes' | 'templates' | 'rules';
 
 function getMillis(ts: unknown): number {
   if (!ts) return Date.now();
@@ -156,6 +162,18 @@ export default function App() {
   const [memories, setMemories] = useState<UserMemoryDoc[]>([]);
   const [memorySyncMode, setMemorySyncMode] = useState<'cloud' | 'local'>('cloud');
   const [storedResumes, setStoredResumes] = useState<StoredResume[]>([]);
+  const [githubRepos, setGithubRepos] = useState<GithubRepoItem[]>([]);
+  const [isSyncingGithub, setIsSyncingGithub] = useState(false);
+  const [contactProfile, setContactProfile] = useState<CandidateContactProfile>({
+    fullName: '',
+    phone: '',
+    email: '',
+    portfolioUrl: '',
+    githubUrl: '',
+    githubUsername: '',
+    linkedinUrl: '',
+    currentStatus: '',
+  });
   const [quota, setQuota] = useState<AiQuotaSnapshot>(() => getAiQuotaSnapshot());
   const [urgentAlert, setUrgentAlert] = useState<{ count: number; topSubject: string } | null>(null);
 
@@ -273,10 +291,11 @@ export default function App() {
 
   const uid = user?.uid ?? null;
 
-  // Load named resumes & persisted chat metadata maps
+  // Load named resumes, GitHub repos, contact card & persisted chat metadata maps
   useEffect(() => {
     if (!uid) {
       setStoredResumes([]);
+      setGithubRepos([]);
       setContactLeadsByMessage({});
       setDraftReplyIdsByMessage({});
       setDraftResumeIdByMessage({});
@@ -284,6 +303,18 @@ export default function App() {
     }
     void listStoredResumes(uid).then(setStoredResumes);
     try {
+      const savedRepos = window.localStorage.getItem(`mailpulse_github_repos_${uid}`);
+      if (savedRepos) setGithubRepos(JSON.parse(savedRepos));
+      const savedProfile = window.localStorage.getItem(`mailpulse_contact_profile_${uid}`);
+      if (savedProfile) {
+        setContactProfile((prev) => ({ ...prev, ...JSON.parse(savedProfile) }));
+      } else if (user) {
+        setContactProfile((prev) => ({
+          ...prev,
+          fullName: prev.fullName || user.displayName || '',
+          email: prev.email || user.email || '',
+        }));
+      }
       const savedMeta = window.localStorage.getItem(`mailpulse_chat_meta_${uid}`);
       if (savedMeta) {
         const parsed = JSON.parse(savedMeta);
@@ -294,7 +325,7 @@ export default function App() {
     } catch {
       // Ignore corrupt cache
     }
-  }, [uid]);
+  }, [uid, user]);
 
   useEffect(() => {
     if (!uid) return;
@@ -698,6 +729,8 @@ export default function App() {
         templates,
         memories,
         resumes: storedResumes,
+        githubRepos,
+        contactProfile,
         userBio: settings.userBio,
         lastCheckedAt: settings.lastDigestAt || undefined,
         activeEmailId: focusedId,
@@ -766,8 +799,59 @@ export default function App() {
     }
   };
 
-  const handleUploadResume = async (file: File, customName?: string) => {
+  const handleSaveContactProfile = useCallback(
+    (next: CandidateContactProfile) => {
+      const normalized: CandidateContactProfile = {
+        ...next,
+        githubUsername: next.githubUsername.trim() || extractGithubUsername(next.githubUrl),
+      };
+      setContactProfile(normalized);
+      if (uid) {
+        try {
+          window.localStorage.setItem(
+            `mailpulse_contact_profile_${uid}`,
+            JSON.stringify(normalized)
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    },
+    [uid]
+  );
+
+  const handleSyncGithub = useCallback(
+    async (usernameOrUrl: string) => {
+      if (!uid || isSyncingGithub) return;
+      setIsSyncingGithub(true);
+      try {
+        const repos = await fetchGithubRepos(usernameOrUrl);
+        setGithubRepos(repos);
+        const uname = extractGithubUsername(usernameOrUrl);
+        window.localStorage.setItem(`mailpulse_github_repos_${uid}`, JSON.stringify(repos));
+        if (uname) {
+          handleSaveContactProfile({
+            ...contactProfile,
+            githubUsername: uname,
+            githubUrl: contactProfile.githubUrl || `https://github.com/${uname}`,
+          });
+        }
+        showToast(`Synced ${repos.length} GitHub repositories for RAG`);
+      } catch (err) {
+        handleApiError(err, 'Could not fetch GitHub repositories.');
+      } finally {
+        setIsSyncingGithub(false);
+      }
+    },
+    [uid, isSyncingGithub, contactProfile, handleSaveContactProfile, showToast, handleApiError]
+  );
+
+  const handleUploadResume = async (file: File, customName?: string, targetRole?: string) => {
     if (!token || !uid || isUploadingResume) return;
+    if (storedResumes.length >= 15) {
+      showToast('You can store up to 15 named resumes. Delete an older one first.', 'error');
+      return;
+    }
     if (file.size > 4 * 1024 * 1024) {
       showToast('Resume file must be 4 MB or smaller.', 'error');
       return;
@@ -814,6 +898,7 @@ export default function App() {
         mimeType,
         base64Data,
         textContent,
+        targetRole,
       });
 
       const safeMemoryContent =
@@ -825,15 +910,38 @@ export default function App() {
         id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         userId: uid,
         name: chosenName.slice(0, 80),
+        targetRole: targetRole?.trim() || parsed.targetRoles[0] || undefined,
         fileName: file.name,
         mimeType,
         base64Data,
         sizeBytes: file.size,
         extractedSummary: parsed.summaryBio || safeMemoryContent.slice(0, 300),
+        extractedText: safeMemoryContent,
+        skills: parsed.skills,
+        atsReport: parsed.atsReport,
         createdAt: Date.now(),
       };
       await saveStoredResume(resumeRecord);
       setStoredResumes((prev) => [resumeRecord, ...prev]);
+
+      // Auto-populate Candidate Contact Card with extracted links, phone, name
+      const nextProfile: CandidateContactProfile = {
+        fullName: contactProfile.fullName || parsed.fullName || user?.displayName || '',
+        phone: contactProfile.phone || parsed.phone || '',
+        email: contactProfile.email || parsed.email || user?.email || '',
+        portfolioUrl: contactProfile.portfolioUrl || parsed.portfolioUrl || '',
+        githubUrl: contactProfile.githubUrl || parsed.githubUrl || '',
+        githubUsername:
+          contactProfile.githubUsername || extractGithubUsername(parsed.githubUrl || ''),
+        linkedinUrl: contactProfile.linkedinUrl || parsed.linkedinUrl || '',
+        currentStatus: contactProfile.currentStatus || parsed.currentStatus || '',
+      };
+      handleSaveContactProfile(nextProfile);
+
+      // Auto-sync GitHub repos if a GitHub URL was found and none synced yet
+      if (nextProfile.githubUsername && githubRepos.length === 0) {
+        void handleSyncGithub(nextProfile.githubUsername);
+      }
 
       const saved = await addUserMemory(uid, {
         kind: 'resume',
@@ -850,6 +958,7 @@ export default function App() {
         parsed.portfolioUrl ? `Portfolio: ${parsed.portfolioUrl}` : '',
         parsed.githubUrl ? `GitHub: ${parsed.githubUrl}` : '',
         parsed.linkedinUrl ? `LinkedIn: ${parsed.linkedinUrl}` : '',
+        parsed.phone ? `Mobile: ${parsed.phone}` : '',
       ].filter(Boolean);
 
       if (extractedLinks.length > 0) {
@@ -871,13 +980,46 @@ export default function App() {
 
       await createChatMessage(uid, {
         role: 'assistant',
-        content: `Saved named resume **${chosenName}** (\`${file.name}\`) — ready to attach as a real PDF/TXT in outgoing emails.\n\n- **Skills:** ${parsed.skills.slice(0, 10).join(', ') || 'See saved resume'}\n- **Target roles:** ${parsed.targetRoles.join(', ') || 'Engineering'}${extractedLinks.length > 0 ? `\n- **Links saved:** ${extractedLinks.join(' · ')}` : ''}`,
+        content: `Saved named resume **${chosenName}** (\`${file.name}\`) — **ATS Score: ${parsed.atsReport.score}/100 (${parsed.atsReport.grade})**.\n\n- **Matched ATS Skills:** ${parsed.atsReport.matchedKeywords.slice(0, 8).join(', ') || parsed.skills.slice(0, 8).join(', ') || 'Indexed'}\n- **Missing High-Impact Keywords:** ${parsed.atsReport.missingKeywords.slice(0, 6).join(', ') || 'None'}\n- **Target roles:** ${parsed.targetRoles.join(', ') || 'Engineering'}${extractedLinks.length > 0 ? `\n- **Auto-extracted contact/links:** ${extractedLinks.join(' · ')}` : ''}`,
       });
-      showToast(`Saved "${chosenName}" for email attachments`);
+      showToast(`Saved "${chosenName}" (ATS ${parsed.atsReport.score}/100)`);
     } catch (err) {
       handleApiError(err, 'Failed to parse resume file.');
     } finally {
       setIsUploadingResume(false);
+    }
+  };
+
+  const handleUploadMultipleResumes = async (
+    files: FileList,
+    customName?: string,
+    targetRole?: string
+  ) => {
+    const list = Array.from(files).slice(0, Math.max(1, 15 - storedResumes.length));
+    for (let i = 0; i < list.length; i++) {
+      const label = customName ? (list.length > 1 ? `${customName} (${i + 1})` : customName) : undefined;
+      await handleUploadResume(list[i], label, targetRole);
+    }
+  };
+
+  const handleLoadProTemplates = async () => {
+    if (!uid) return;
+    try {
+      const existingTitles = new Set(templates.map((t) => t.title.toLowerCase()));
+      let added = 0;
+      for (const tpl of STARTER_TEMPLATES) {
+        if (!existingTitles.has(tpl.title.toLowerCase())) {
+          await createOutreachTemplate(uid, tpl);
+          added += 1;
+        }
+      }
+      showToast(
+        added > 0
+          ? `Added ${added} pro founder & HR outreach template(s)`
+          : 'All pro outreach templates are already in your library'
+      );
+    } catch (err) {
+      handleApiError(err, 'Could not load pro templates.');
     }
   };
 
@@ -1079,6 +1221,12 @@ export default function App() {
       label: 'Inbox',
       icon: Inbox,
       count: priorityRailEmails.length > 0 ? priorityRailEmails.length : undefined,
+    },
+    {
+      id: 'resumes',
+      label: 'Resumes',
+      icon: Award,
+      count: storedResumes.length > 0 ? storedResumes.length : undefined,
     },
     { id: 'templates', label: 'Templates', icon: FileText },
     { id: 'rules', label: 'Rules', icon: SlidersHorizontal },
@@ -1333,6 +1481,22 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'resumes' && (
+            <ResumesView
+              resumes={storedResumes}
+              githubRepos={githubRepos}
+              contactProfile={contactProfile}
+              isUploadingResume={isUploadingResume}
+              isSyncingGithub={isSyncingGithub}
+              onUploadResumes={(files, customName, targetRole) =>
+                void handleUploadMultipleResumes(files, customName, targetRole)
+              }
+              onDeleteResume={handleDeleteResume}
+              onSaveContactProfile={handleSaveContactProfile}
+              onSyncGithub={handleSyncGithub}
+            />
+          )}
+
           {activeTab === 'templates' && (
             <TemplatesView
               templates={templates}
@@ -1357,6 +1521,7 @@ export default function App() {
                 showToast('Template removed');
               }}
               onUseInChat={handleUseTemplateInChat}
+              onLoadProTemplates={handleLoadProTemplates}
             />
           )}
 
@@ -1504,7 +1669,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Navigation Bar (60px thumb zone) */}
       <nav
         aria-label="Primary navigation"
-        className="lg:hidden shrink-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 grid grid-cols-4 h-[60px] pb-safe z-30"
+        className="lg:hidden shrink-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 grid grid-cols-5 h-[60px] pb-safe z-30"
       >
         {navItems.map((item) => {
           const Icon = item.icon;

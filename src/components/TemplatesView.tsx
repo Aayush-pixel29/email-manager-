@@ -16,6 +16,7 @@ interface TemplatesViewProps {
   ) => Promise<void>;
   onDeleteTemplate: (id: string) => Promise<void>;
   onUseInChat: (template: OutreachTemplate) => void;
+  onLoadProTemplates?: () => Promise<void>;
 }
 
 const CATEGORIES: Array<{ value: 'all' | TemplateCategory; label: string }> = [
@@ -48,6 +49,7 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({
   onUpdateTemplate,
   onDeleteTemplate,
   onUseInChat,
+  onLoadProTemplates,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<'all' | TemplateCategory>('all');
   const [editing, setEditing] = useState<OutreachTemplate | null>(null);
@@ -134,14 +136,25 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({
               Recruiter cold emails and follow-ups ready for AI personalization in chat.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            New Template
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onLoadProTemplates && (
+              <button
+                type="button"
+                onClick={() => void onLoadProTemplates()}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Load Pro Pack
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              New Template
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">

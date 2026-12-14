@@ -10,8 +10,11 @@ import { aiChat, aiParseResume, aiRunFreshCheck } from './aiClient';
 import type {
   AiChatResponse,
   AiDigestResponse,
+  AtsReport,
+  CandidateContactProfile,
   ChatMessageDoc,
   EmailAttachment,
+  GithubRepoItem,
   GmailFullMessage,
   GmailMessageItem,
   OutreachTemplate,
@@ -82,6 +85,8 @@ export async function sendAiChat(
     templates: OutreachTemplate[];
     memories: UserMemoryDoc[];
     resumes: StoredResume[];
+    githubRepos?: GithubRepoItem[];
+    contactProfile?: CandidateContactProfile;
     userBio: string;
     lastCheckedAt?: string;
     activeEmailId?: string;
@@ -96,15 +101,21 @@ export async function parseResumeDocument(payload: {
   mimeType: string;
   base64Data?: string;
   textContent?: string;
+  targetRole?: string;
 }): Promise<{
   title: string;
   summaryBio: string;
   memoryContent: string;
   skills: string[];
   targetRoles: string[];
+  fullName: string;
+  phone: string;
+  email: string;
+  currentStatus: string;
   portfolioUrl: string;
   githubUrl: string;
   linkedinUrl: string;
+  atsReport: AtsReport;
 }> {
   return aiParseResume(payload);
 }

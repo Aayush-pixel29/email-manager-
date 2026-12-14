@@ -47,71 +47,115 @@ export const STARTER_TEMPLATES: Array<{
   body: string;
 }> = [
   {
-    title: 'Cold Email to Technical Recruiter',
-    category: 'recruiter',
-    subject: '{{role}} opportunity at {{company}} — {{my_name}}',
-    body: `Hi {{recruiter_name}},
+    title: 'Recently Funded Startup Founder (Seed / Series A)',
+    category: 'cold_pitch',
+    subject: 'Congrats on {{company}} {{funding_round}} — Full-Stack / AI Engineer ready to ship',
+    body: `Hi {{founder_name}},
 
-I noticed your team at {{company}} is hiring for the {{role}} role and wanted to reach out directly.
+Congrats on {{company}}'s recent {{funding_round}}! I looked closely at {{company_product}} and love how you're solving {{problem_space}}.
 
-I recently built {{highlight}} and have strong experience in {{skills}}. I'd love to contribute to {{company}}'s upcoming roadmap.
+Present: I'm currently {{current_status}} focused on building production full-stack & AI systems.
+Past & Proof of Work: Previously {{past_internship_or_experience}}, and I recently shipped:
+• {{project_1_name}} — {{project_1_impact}} ({{project_1_link}})
+• {{project_2_name}} — {{project_2_impact}} ({{project_2_link}})
 
-Would you be open to a quick 10-minute chat this week, or pointing me to the right hiring manager? Happy to share my resume right away.
+Why {{company}}: Now that you're scaling post-funding, I'd love to help ship {{specific_area}} fast with zero hand-holding. I've attached my resume ({{resume_name}}).
 
-Best regards,
-{{my_name}}`,
+Open to a quick 10-minute chat this week?
+
+Best,
+{{my_name}}
+Portfolio: {{portfolio_url}} | GitHub: {{github_url}} | LinkedIn: {{linkedin_url}}
+Phone: {{phone}} | Email: {{my_email}}`,
   },
   {
-    title: 'Warm Referral & Hiring Manager Note',
-    category: 'referral',
-    subject: 'Quick question about {{team_name}} at {{company}}',
+    title: 'CTO / Engineering Manager (Builder-to-Builder)',
+    category: 'recruiter',
+    subject: 'Engineer who ships {{core_stack}} — interested in {{team_or_role}} at {{company}}',
     body: `Hi {{recipient_name}},
 
-I've been following {{company}}'s recent work on {{project_or_product}} and really admire the engineering craft behind it.
+I've been following {{company}}'s engineering work on {{product_or_tech}} and wanted to reach out directly.
 
-I'm currently exploring {{role}} roles and bring hands-on experience with {{highlight}}. If you have 5 minutes this week, I'd appreciate hearing what your team prioritizes when hiring for this role.
+What I'm doing now: {{current_status}}, building end-to-end systems in {{skills}}.
+Relevant projects I built:
+• {{project_1_name}} ({{project_1_stack}}): {{project_1_impact}} — {{project_1_link}}
+• {{project_2_name}} ({{project_2_stack}}): {{project_2_impact}} — {{project_2_link}}
 
-Thanks for your time,
-{{my_name}}`,
+Why I can contribute fast: I own features from architecture to production deployment and enjoy ambiguous, high-velocity startup problems. Resume attached ({{resume_name}}).
+
+Would you or someone on your engineering team be open to a quick 10-min intro?
+
+Thanks,
+{{my_name}}
+GitHub: {{github_url}} | Portfolio: {{portfolio_url}} | LinkedIn: {{linkedin_url}}
+Phone: {{phone}} | Email: {{my_email}}`,
   },
   {
-    title: 'Post-Interview Thank You & Follow-Up',
+    title: 'Technical Recruiter / HR (ATS-Matched Application)',
+    category: 'recruiter',
+    subject: '{{role}} Application — {{my_name}} ({{top_3_skills}})',
+    body: `Hi {{recruiter_name}},
+
+I noticed {{company}} is hiring for the {{role}} role and wanted to send a direct note alongside my attached resume ({{resume_name}}).
+
+Quick snapshot:
+• Present: {{current_status}}
+• Experience & Internships: {{past_internship_or_experience}}
+• Key Shipped Projects: {{project_1_name}} ({{project_1_link}}) & {{project_2_name}} ({{project_2_link}})
+• Core Stack: {{skills}}
+
+I'm excited about {{company}}'s work on {{company_product}} and can ramp up quickly in {{key_requirement}}. Happy to complete any technical assessment or hop on a quick call this week.
+
+Best regards,
+{{my_name}}
+LinkedIn: {{linkedin_url}} | GitHub: {{github_url}} | Portfolio: {{portfolio_url}}
+Phone: {{phone}} | Email: {{my_email}}`,
+  },
+  {
+    title: 'Warm Engineer Referral Request',
+    category: 'referral',
+    subject: 'Quick question on {{company}} eng team + {{role}} referral?',
+    body: `Hi {{recipient_name}},
+
+Hope your week is going well! I saw you're building on the {{team_name}} team at {{company}}—really admire your work on {{product_or_feature}}.
+
+I'm currently {{current_status}} and recently shipped {{project_1_name}} ({{project_1_link}}) using {{skills}}. I'm applying for the {{role}} opening at {{company}} and attached my resume ({{resume_name}}).
+
+If my background looks like a strong fit, would you be open to referring me or sharing what your team looks for most?
+
+Really appreciate your time,
+{{my_name}}
+GitHub: {{github_url}} | LinkedIn: {{linkedin_url}} | Portfolio: {{portfolio_url}}`,
+  },
+  {
+    title: '4-Day High-Signal Follow-Up',
+    category: 'follow_up',
+    subject: 'Re: {{original_subject}}',
+    body: `Hi {{recipient_name}},
+
+Quick bump on my note from {{days_ago}} days ago in case it got buried!
+
+Since then, I also pushed an update to {{recent_project_or_win}} ({{project_link}}). Still very excited about contributing to {{company}}'s {{team_or_role}}—resume is attached again for convenience.
+
+Let me know if there's a better person on the team to reach out to.
+
+Best,
+{{my_name}}
+Phone: {{phone}} | GitHub: {{github_url}} | LinkedIn: {{linkedin_url}}`,
+  },
+  {
+    title: 'Post-Interview Thank You & Value-Add',
     category: 'follow_up',
     subject: 'Thank you — {{role}} conversation at {{company}}',
     body: `Hi {{interviewer_name}},
 
-Thank you for taking the time to speak with me today about the {{role}} position at {{company}}. I especially enjoyed discussing {{discussion_topic}}.
+Thank you for taking the time to speak with me today about the {{role}} role at {{company}}. I especially enjoyed diving into {{discussion_topic}}.
 
-Our conversation made me even more excited about the impact I could have on the team. Please let me know if there is any additional context or work samples I can share as you move through next steps.
+Thinking more about {{technical_challenge_discussed}}, I'd love to bring my hands-on experience from {{relevant_project}} to help move that forward. Please let me know if any additional code samples or references would be helpful.
 
 Warm regards,
-{{my_name}}`,
-  },
-  {
-    title: 'Application Status Check-In',
-    category: 'follow_up',
-    subject: 'Following up on {{role}} application — {{my_name}}',
-    body: `Hi {{recruiter_name}},
-
-Hope your week is going well! I wanted to politely follow up on my application for the {{role}} role at {{company}} that I submitted on {{date}}.
-
-I remain very interested in the team and would love to know if there are any updates on the interview timeline.
-
-Best,
-{{my_name}}`,
-  },
-  {
-    title: 'Cold Collaboration / Freelance Pitch',
-    category: 'cold_pitch',
-    subject: 'Idea to help {{company}} with {{goal}}',
-    body: `Hi {{recipient_name}},
-
-I checked out {{company}} recently and spotted a quick opportunity around {{pain_point}}.
-
-Over the past year, I've helped teams ship {{highlight}}, cutting turnaround time significantly. I put together two quick ideas tailored for {{company}}—mind if I send them over?
-
-Best,
-{{my_name}}`,
+{{my_name}}
+Portfolio: {{portfolio_url}} | GitHub: {{github_url}} | LinkedIn: {{linkedin_url}}`,
   },
 ];
 

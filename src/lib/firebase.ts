@@ -55,9 +55,42 @@ provider.setCustomParameters({
   prompt: 'select_account',
 });
 
-// In-memory access token cache (never stored in localStorage/sessionStorage)
+// Tab-scoped sessionStorage token cache (survives page refresh; clears when tab/browser closes)
+const SESSION_TOKEN_KEY = 'mailpulse_gmail_token_v1';
 let isSigningIn = false;
-let cachedAccessToken: string | null = null;
+
+function readSessionToken(): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
+    if (!parsed.token || !parsed.expiresAt || Date.now() >= parsed.expiresAt) {
+      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      return null;
+    }
+    return parsed.token;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionToken(token: string | null): void {
+  try {
+    if (!token) {
+      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    } else {
+      // Google OAuth access tokens live ~60m; cache for 50m across page reloads
+      window.sessionStorage.setItem(
+        SESSION_TOKEN_KEY,
+        JSON.stringify({ token, expiresAt: Date.now() + 50 * 60 * 1000 })
+      );
+    }
+  } catch {
+    // Fallback to in-memory only if sessionStorage is unavailable
+  }
+}
+
+let cachedAccessToken: string | null = typeof window !== 'undefined' ? readSessionToken() : null;
 
 export enum OperationType {
   CREATE = 'create',
@@ -121,6 +154,7 @@ export function initAuth(
         const credential = GoogleAuthProvider.credentialFromResult(result);
         if (credential?.accessToken) {
           cachedAccessToken = credential.accessToken;
+          writeSessionToken(cachedAccessToken);
         }
       }
     })
@@ -131,14 +165,18 @@ export function initAuth(
       if (!active) return;
       unsubscribeAuth = onAuthStateChanged(auth, (user: User | null) => {
         if (user) {
-          if (cachedAccessToken) {
-            onAuthSuccess?.(user, cachedAccessToken);
+          const activeToken = cachedAccessToken || readSessionToken();
+          if (activeToken) {
+            cachedAccessToken = activeToken;
+            onAuthSuccess?.(user, activeToken);
           } else if (!isSigningIn) {
             cachedAccessToken = null;
+            writeSessionToken(null);
             onAuthFailure?.(user);
           }
         } else {
           cachedAccessToken = null;
+          writeSessionToken(null);
           onAuthFailure?.(null);
         }
       });
@@ -170,6 +208,7 @@ export async function googleSignIn(loginHint?: string | null): Promise<{ user: U
         throw new Error('Could not obtain Gmail access token. Please try signing in again.');
       }
       cachedAccessToken = credential.accessToken;
+      writeSessionToken(cachedAccessToken);
       return { user: result.user, accessToken: cachedAccessToken };
     } catch (err: any) {
       const code = String(err?.code || '');
@@ -193,11 +232,13 @@ export function getAccessToken(): string | null {
 
 export function clearAccessToken() {
   cachedAccessToken = null;
+  writeSessionToken(null);
 }
 
 export async function logout() {
-  const tokenToRevoke = cachedAccessToken;
+  const tokenToRevoke = cachedAccessToken || readSessionToken();
   cachedAccessToken = null;
+  writeSessionToken(null);
   if (tokenToRevoke) {
     void fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(tokenToRevoke)}`, {
       method: 'POST',

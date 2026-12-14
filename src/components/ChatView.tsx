@@ -355,6 +355,11 @@ const ContactLeadsCard: React.FC<ContactLeadsCardProps> = ({ leads, onDraftEmail
               </div>
             </div>
 
+            {lead.fundingInfo && (
+              <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2 py-0.5 inline-block">
+                {lead.fundingInfo}
+              </p>
+            )}
             {lead.notes && (
               <p className="text-[11px] text-slate-600 leading-relaxed">{lead.notes}</p>
             )}
@@ -869,13 +874,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
               disabled={isSending || isDigestRunning}
               onClick={() =>
                 onSendMessage(
+                  'Search the web to find startups in Mumbai and India that raised Seed or Series A funding in the last 6 months and are hiring software/AI engineers, including founders, CTOs, or HR and their public/careers emails.'
+                )
+              }
+              className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Briefcase className="w-3.5 h-3.5 text-emerald-600" />
+              Funded Startups (6m)
+            </button>
+            <button
+              type="button"
+              disabled={isSending || isDigestRunning}
+              onClick={() =>
+                onSendMessage(
                   'Search the web to find startup founders, CTOs, engineering managers, or HR in Mumbai hiring software engineers, with their public contact/careers emails.'
                 )
               }
               className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <Briefcase className="w-3.5 h-3.5 text-slate-600" />
-              Find Mumbai Founders
+              Mumbai Founders
             </button>
             <button
               type="button"

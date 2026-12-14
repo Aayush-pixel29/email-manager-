@@ -138,16 +138,54 @@ export interface EmailAttachment {
   base64Data: string;
 }
 
+export interface AtsReport {
+  score: number;
+  grade: string;
+  matchedKeywords: string[];
+  missingKeywords: string[];
+  strengths: string[];
+  improvements: string[];
+  bestFitRoles: string[];
+}
+
 export interface StoredResume {
   id: string;
   userId: string;
   name: string;
+  targetRole?: string;
   fileName: string;
   mimeType: string;
   base64Data: string;
   sizeBytes: number;
   extractedSummary: string;
+  extractedText?: string;
+  skills?: string[];
+  atsReport?: AtsReport;
   createdAt: number;
+}
+
+export interface GithubRepoItem {
+  id: number;
+  name: string;
+  fullName: string;
+  description: string;
+  language: string;
+  stars: number;
+  url: string;
+  homepage: string;
+  topics: string[];
+  updatedAt: string;
+}
+
+export interface CandidateContactProfile {
+  fullName: string;
+  phone: string;
+  email: string;
+  portfolioUrl: string;
+  githubUrl: string;
+  githubUsername: string;
+  linkedinUrl: string;
+  currentStatus: string;
 }
 
 export interface AiQuotaSnapshot {
@@ -172,6 +210,7 @@ export interface ContactLead {
   websiteUrl?: string;
   email: string;
   emailSource: 'public' | 'careers' | 'pattern_hint' | 'unknown';
+  fundingInfo?: string;
   notes?: string;
 }
 
