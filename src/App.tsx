@@ -17,6 +17,7 @@ import {
   clearAccessToken,
   db,
   googleSignIn,
+  googleSignInRedirect,
   handleFirestoreError,
   initAuth,
   logout,
@@ -689,6 +690,19 @@ export default function App() {
     }
   };
 
+  const handleSignInRedirect = async () => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await googleSignInRedirect(user?.email);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Google redirect sign-in failed.'
+      );
+      setIsSigningIn(false);
+    }
+  };
+
   const handleLogout = async () => {
     await logout();
     setUser(null);
@@ -1205,6 +1219,7 @@ export default function App() {
     return (
       <SignInScreen
         onSignIn={handleSignIn}
+        onSignInRedirect={handleSignInRedirect}
         isSigningIn={isSigningIn}
         error={authError}
         reconnectMode={Boolean(user && !token)}

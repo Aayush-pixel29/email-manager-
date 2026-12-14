@@ -3,6 +3,7 @@ import { Clock, Mail, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 
 interface SignInScreenProps {
   onSignIn: () => void;
+  onSignInRedirect?: () => void;
   isSigningIn: boolean;
   error: string | null;
   reconnectMode?: boolean;
@@ -11,6 +12,7 @@ interface SignInScreenProps {
 
 export const SignInScreen: React.FC<SignInScreenProps> = ({
   onSignIn,
+  onSignInRedirect,
   isSigningIn,
   error,
   reconnectMode = false,
@@ -155,6 +157,17 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                   </span>
                 </div>
               </button>
+
+              {onSignInRedirect && (
+                <button
+                  type="button"
+                  onClick={onSignInRedirect}
+                  disabled={isSigningIn}
+                  className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 transition-colors disabled:opacity-50"
+                >
+                  Having trouble with popup? Sign in via full-page redirect
+                </button>
+              )}
 
               <p className="text-xs text-slate-500 leading-relaxed">
                 Gmail access tokens stay in memory only for your active session. MailPulse will always ask for your confirmation before sending or moving any email to Trash.

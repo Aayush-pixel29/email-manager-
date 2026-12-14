@@ -11,14 +11,9 @@ import {
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
-const resolvedAuthDomain =
-  typeof window !== 'undefined' && window.location.hostname.endsWith('.web.app')
-    ? window.location.hostname
-    : import.meta.env.VITE_FIREBASE_AUTH_DOMAIN;
-
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: resolvedAuthDomain,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
@@ -203,6 +198,11 @@ export async function googleSignIn(loginHint?: string | null): Promise<{ user: U
       ...(loginHint ? { login_hint: loginHint } : {}),
     });
 
+    if (isIosStandalonePwa()) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+
     try {
       const result = await signInWithPopup(auth, provider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
@@ -215,7 +215,6 @@ export async function googleSignIn(loginHint?: string | null): Promise<{ user: U
     } catch (err: any) {
       const code = String(err?.code || '');
       if (
-        isIosStandalonePwa() ||
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
@@ -227,6 +226,17 @@ export async function googleSignIn(loginHint?: string | null): Promise<{ user: U
   } finally {
     isSigningIn = false;
   }
+}
+
+export async function googleSignInRedirect(loginHint?: string | null): Promise<void> {
+  isSigningIn = true;
+  cachedAccessToken = null;
+  writeSessionToken(null);
+  provider.setCustomParameters({
+    prompt: 'select_account',
+    ...(loginHint ? { login_hint: loginHint } : {}),
+  });
+  await signInWithRedirect(auth, provider);
 }
 
 export function getAccessToken(): string | null {
