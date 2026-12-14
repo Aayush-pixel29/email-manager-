@@ -42,7 +42,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
               <p className="text-base text-slate-600 leading-relaxed max-w-xl">
                 {reconnectMode
                   ? `Signed in as ${userEmail || 'your Google account'}. Re-verify Gmail access so MailPulse can read new mail, answer thread questions, and draft replies.`
-                  : 'Get crisp 3–4 hour inbox briefings, ask questions about any thread, draft recruiter cold emails from saved templates, and clear clutter to free storage—right from your phone.'}
+                  : 'Your personal AI email assistant & consultant: check fresh mail since your last chat, get urgent alerts, attach named resumes with your links, and find startup founders—right from your phone.'}
               </p>
             </div>
 
@@ -52,9 +52,9 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                   <Clock className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">3–4 Hour Digests</h2>
+                  <h2 className="text-sm font-semibold text-slate-900">Fresh Mail & Urgent Alerts</h2>
                   <p className="text-xs text-slate-600 leading-relaxed mt-0.5">
-                    Summarizes urgent mail or sends a brief all-clear check-in when things are quiet.
+                    Checks only fresh mail since your last chat and alerts you when urgent or recruiter mail arrives.
                   </p>
                 </div>
               </div>

@@ -63,6 +63,7 @@ import {
   listStoredResumes,
   saveStoredResume,
 } from './lib/resumeStore';
+import { inferHeuristicCategory } from './lib/gmailClient';
 import type {
   AiQuotaSnapshot,
   ChatMessageDoc,
@@ -79,6 +80,7 @@ import type {
   SenderFilter,
   StoredResume,
   SuggestedFilterPayload,
+  SuggestedMemoryPayload,
   TemplateCategory,
   UserMemoryDoc,
   UserSettings,
@@ -164,6 +166,9 @@ export default function App() {
   const [activeEmailContext, setActiveEmailContext] = useState<EmailSummary | null>(null);
   const [pendingSuggestedFilter, setPendingSuggestedFilter] =
     useState<SuggestedFilterPayload | null>(null);
+  const [pendingSuggestedMemories, setPendingSuggestedMemories] = useState<
+    SuggestedMemoryPayload[]
+  >([]);
   const [contactLeadsByMessage, setContactLeadsByMessage] = useState<Record<string, ContactLead[]>>({});
   const [draftReplyIdsByMessage, setDraftReplyIdsByMessage] = useState<Record<string, string>>({});
   const [draftResumeIdByMessage, setDraftResumeIdByMessage] = useState<Record<string, string>>({});
@@ -187,13 +192,21 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const seenUrgentIdsRef = useRef<Set<string>>(new Set());
+  const initialUrgentSeededRef = useRef(false);
   const aiCategoryMapRef = useRef<Record<string, EmailCategory>>({});
+  const settingsRef = useRef(settings);
+  const filtersRef = useRef(filters);
+  settingsRef.current = settings;
+  filtersRef.current = filters;
 
   const showToast = useCallback((text: string, tone: 'info' | 'error' = 'info') => {
     setToast({ text, tone });
-    setTimeout(() => {
-      setToast((prev) => (prev?.text === text ? null : prev));
-    }, 3600);
+    setTimeout(
+      () => {
+        setToast((prev) => (prev?.text === text ? null : prev));
+      },
+      tone === 'error' ? 8000 : 3600
+    );
   }, []);
 
   // Live AI Quota listener
@@ -260,14 +273,48 @@ export default function App() {
 
   const uid = user?.uid ?? null;
 
-  // Load named resumes from IndexedDB
+  // Load named resumes & persisted chat metadata maps
   useEffect(() => {
     if (!uid) {
       setStoredResumes([]);
+      setContactLeadsByMessage({});
+      setDraftReplyIdsByMessage({});
+      setDraftResumeIdByMessage({});
       return;
     }
     void listStoredResumes(uid).then(setStoredResumes);
+    try {
+      const savedMeta = window.localStorage.getItem(`mailpulse_chat_meta_${uid}`);
+      if (savedMeta) {
+        const parsed = JSON.parse(savedMeta);
+        if (parsed.leads) setContactLeadsByMessage(parsed.leads);
+        if (parsed.replies) setDraftReplyIdsByMessage(parsed.replies);
+        if (parsed.resumes) setDraftResumeIdByMessage(parsed.resumes);
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
   }, [uid]);
+
+  useEffect(() => {
+    if (!uid) return;
+    const trimRecord = <T,>(rec: Record<string, T>): Record<string, T> => {
+      const entries = Object.entries(rec).slice(-25);
+      return Object.fromEntries(entries);
+    };
+    try {
+      window.localStorage.setItem(
+        `mailpulse_chat_meta_${uid}`,
+        JSON.stringify({
+          leads: trimRecord(contactLeadsByMessage),
+          replies: trimRecord(draftReplyIdsByMessage),
+          resumes: trimRecord(draftResumeIdByMessage),
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [uid, contactLeadsByMessage, draftReplyIdsByMessage, draftResumeIdByMessage]);
 
   // Firestore real-time subscriptions (strictly gated on authReady && bootstrapped && uid)
   useEffect(() => {
@@ -310,7 +357,7 @@ export default function App() {
 
     const messagesPath = `users/${uid}/messages`;
     const unsubMessages = onSnapshot(
-      query(collection(db, 'users', uid, 'messages'), where('userId', '==', uid), limit(150)),
+      query(collection(db, 'users', uid, 'messages'), where('userId', '==', uid), limit(500)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessageDoc, 'id'>) }))
@@ -369,7 +416,16 @@ export default function App() {
         setAuthError(err.message);
         return;
       }
-      showToast(err instanceof Error ? err.message : fallback, 'error');
+      const rawMsg = err instanceof Error ? err.message : fallback;
+      console.error('[MailPulse Error]', err);
+      if (/app check/i.test(rawMsg)) {
+        showToast(
+          'Firebase App Check blocked AI. Register reCAPTCHA v3 in Firebase Console → App Check (and set VITE_RECAPTCHA_SITE_KEY) or check App Check enforcement for Firebase AI Logic.',
+          'error'
+        );
+        return;
+      }
+      showToast(rawMsg, 'error');
     },
     [showToast]
   );
@@ -385,9 +441,14 @@ export default function App() {
           filters,
         });
         const catMap = aiCategoryMapRef.current;
-        setInboxEmails(
-          items.map((item) => (catMap[item.id] ? { ...item, category: catMap[item.id] } : item))
+        const categorized = items.map((item) =>
+          catMap[item.id] ? { ...item, category: catMap[item.id] } : item
         );
+        setInboxEmails(categorized);
+        if (!initialUrgentSeededRef.current) {
+          categorized.forEach((m) => seenUrgentIdsRef.current.add(m.id));
+          initialUrgentSeededRef.current = true;
+        }
       } catch (err) {
         handleApiError(err, 'Could not load Gmail inbox.');
       } finally {
@@ -403,6 +464,28 @@ export default function App() {
       void loadInbox();
     }
   }, [bootstrapped, token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Re-categorize inbox live whenever custom filters load or change
+  useEffect(() => {
+    if (inboxEmails.length === 0) return;
+    setInboxEmails((prev) =>
+      prev.map((m) => {
+        const { category, matchedFilterLabel } = inferHeuristicCategory(
+          m.from,
+          m.subject,
+          m.snippet,
+          m.labelIds,
+          filters
+        );
+        const aiCat = aiCategoryMapRef.current[m.id];
+        return {
+          ...m,
+          category: matchedFilterLabel ? category : aiCat ?? category,
+          matchedFilterLabel,
+        };
+      })
+    );
+  }, [filters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCheckFreshMail = useCallback(async () => {
     if (!token || !uid || isDigestRunning) return;
@@ -442,6 +525,12 @@ export default function App() {
       }
 
       if (
+        result.status === 'all_clear' &&
+        result.cleanupEmails.length === 0 &&
+        !settings.sendBriefStatusWhenQuiet
+      ) {
+        showToast('Inbox all clear — no urgent or fresh priority mail.');
+      } else if (
         result.status === 'all_clear' &&
         result.cleanupEmails.length > 0 &&
         settings.suggestCleanupInDigest
@@ -488,22 +577,34 @@ export default function App() {
   useEffect(() => {
     const checkUrgentSilently = async () => {
       setNowMs(Date.now());
-      if (!bootstrapped || !token || !uid || isInQuietHours(settings)) return;
+      const curSettings = settingsRef.current;
+      const curFilters = filtersRef.current;
+      if (!bootstrapped || !token || !uid || isInQuietHours(curSettings)) return;
       try {
         const unread = await fetchInbox(token, {
           maxResults: 15,
           query: 'in:inbox is:unread newer_than:1d',
-          filters,
+          filters: curFilters,
         });
+        if (!initialUrgentSeededRef.current) {
+          unread.forEach((m) => seenUrgentIdsRef.current.add(m.id));
+          initialUrgentSeededRef.current = true;
+          return;
+        }
         const urgent = unread.filter((m) =>
           ['priority', 'recruiter', 'action_required'].includes(m.category)
         );
         const brandNew = urgent.filter((m) => !seenUrgentIdsRef.current.has(m.id));
         if (brandNew.length > 0) {
           brandNew.forEach((m) => seenUrgentIdsRef.current.add(m.id));
+          setInboxEmails((prev) => {
+            const existingIds = new Set(prev.map((e) => e.id));
+            const toPrepend = brandNew.filter((e) => !existingIds.has(e.id));
+            return toPrepend.length > 0 ? [...toPrepend, ...prev] : prev;
+          });
           setUrgentAlert({ count: brandNew.length, topSubject: brandNew[0].subject });
           if (
-            settings.browserNotifications &&
+            curSettings.browserNotifications &&
             typeof Notification !== 'undefined' &&
             Notification.permission === 'granted'
           ) {
@@ -515,8 +616,10 @@ export default function App() {
             );
           }
         }
-      } catch {
-        // Silent watcher never interrupts active UI
+      } catch (err) {
+        if (err instanceof AuthExpiredError) {
+          handleApiError(err, 'Gmail session expired.');
+        }
       }
     };
 
@@ -535,15 +638,17 @@ export default function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [bootstrapped, token, uid, settings, filters]);
+  }, [bootstrapped, token, uid, handleApiError]);
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setAuthError(null);
     try {
-      const result = await googleSignIn();
-      setUser(result.user);
-      setToken(result.accessToken);
+      const result = await googleSignIn(user?.email);
+      if (result) {
+        setUser(result.user);
+        setToken(result.accessToken);
+      }
     } catch (err) {
       setAuthError(
         err instanceof Error ? err.message : 'Google sign-in was cancelled or failed.'
@@ -562,15 +667,17 @@ export default function App() {
     setMessages([]);
   };
 
-  const handleSendMessage = async (text: string) => {
+  const handleSendMessage = async (text: string, overrideEmailContext?: EmailSummary | null) => {
     if (!token || !uid || isChatSending) return;
     setDraftInput('');
     setIsChatSending(true);
     setPendingSuggestedFilter(null);
 
-    const focusedId = activeEmailContext?.id || '';
-    const focusedPrefix = activeEmailContext
-      ? `[Re: "${activeEmailContext.subject}" from ${activeEmailContext.from}]\n${text}`
+    const effectiveContext =
+      overrideEmailContext !== undefined ? overrideEmailContext : activeEmailContext;
+    const focusedId = effectiveContext?.id || '';
+    const focusedPrefix = effectiveContext
+      ? `[Re: "${effectiveContext.subject}" from ${effectiveContext.from}]\n${text}`
       : text;
 
     try {
@@ -646,19 +753,7 @@ export default function App() {
       }
 
       if (aiRes.savedMemories && aiRes.savedMemories.length > 0) {
-        for (const mem of aiRes.savedMemories) {
-          const saved = await addUserMemory(uid, {
-            kind: mem.kind,
-            title: mem.title,
-            content: mem.content,
-            source: 'chat',
-          });
-          if (saved.storedIn === 'local') {
-            setMemorySyncMode('local');
-            setMemories((prev) => [saved.item, ...prev]);
-          }
-        }
-        showToast(`Saved ${aiRes.savedMemories.length} memory item(s)`);
+        setPendingSuggestedMemories((prev) => [...prev, ...aiRes.savedMemories!].slice(-5));
       }
 
       if (aiRes.suggestedFilter && aiRes.suggestedFilter.matchValue) {
@@ -679,10 +774,7 @@ export default function App() {
     }
 
     const defaultLabel = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'My Resume';
-    const chosenName =
-      customName?.trim() ||
-      window.prompt('Name this resume (so AI can attach it by name, e.g. "Backend Resume"):', defaultLabel)?.trim() ||
-      defaultLabel;
+    const chosenName = customName?.trim() || defaultLabel;
 
     const ext = file.name.toLowerCase();
     const mimeType =
@@ -701,7 +793,7 @@ export default function App() {
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
         let binary = '';
-        const chunkSize = 0x8000;
+        const chunkSize = 0x2000;
         for (let i = 0; i < bytes.length; i += chunkSize) {
           binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
         }
@@ -710,7 +802,10 @@ export default function App() {
         textContent = await file.text();
         const bytes = new TextEncoder().encode(textContent);
         let binary = '';
-        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        const chunkSize = 0x2000;
+        for (let i = 0; i < bytes.length; i += chunkSize) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+        }
         base64Data = btoa(binary);
       }
 
@@ -721,6 +816,11 @@ export default function App() {
         textContent,
       });
 
+      const safeMemoryContent =
+        parsed.memoryContent.trim() ||
+        parsed.summaryBio.trim() ||
+        `Uploaded resume "${chosenName}" (${file.name}).`;
+
       const resumeRecord: StoredResume = {
         id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         userId: uid,
@@ -729,7 +829,7 @@ export default function App() {
         mimeType,
         base64Data,
         sizeBytes: file.size,
-        extractedSummary: parsed.summaryBio || parsed.memoryContent.slice(0, 300),
+        extractedSummary: parsed.summaryBio || safeMemoryContent.slice(0, 300),
         createdAt: Date.now(),
       };
       await saveStoredResume(resumeRecord);
@@ -738,7 +838,7 @@ export default function App() {
       const saved = await addUserMemory(uid, {
         kind: 'resume',
         title: `Resume: ${chosenName}`,
-        content: parsed.memoryContent,
+        content: safeMemoryContent,
         source: 'upload',
       });
       if (saved.storedIn === 'local') {
@@ -834,7 +934,8 @@ export default function App() {
     setActiveEmailContext(email);
     setActiveTab('chat');
     void handleSendMessage(
-      `Read email ID ${email.id} ("${email.subject}" from ${email.from}) and draft a crisp, helpful reply for my approval.`
+      `Read email ID ${email.id} ("${email.subject}" from ${email.from}) and draft a crisp, helpful reply for my approval.`,
+      email
     );
   };
 
@@ -874,7 +975,7 @@ export default function App() {
         const ids = pendingConfirm.emails.map((e) => e.id);
         const res = await trashGmailMessages(token, ids);
 
-        if (pendingConfirm.messageId) {
+        if (pendingConfirm.messageId && res.trashedIds.length > 0) {
           await resolveChatProposal(uid, pendingConfirm.messageId, {
             actionStatus: 'approved',
           });
@@ -885,7 +986,10 @@ export default function App() {
           setDetailEmail(null);
         }
         showToast(
-          `Moved ${res.trashedIds.length} email${res.trashedIds.length === 1 ? '' : 's'} to Gmail Trash`
+          res.failedIds.length > 0
+            ? `Moved ${res.trashedIds.length} to Trash (${res.failedIds.length} failed)`
+            : `Moved ${res.trashedIds.length} email${res.trashedIds.length === 1 ? '' : 's'} to Gmail Trash`,
+          res.trashedIds.length === 0 ? 'error' : 'info'
         );
       } else if (pendingConfirm.type === 'archive_email') {
         await modifyGmailMessage(token, {
@@ -909,17 +1013,25 @@ export default function App() {
 
   const handleDismissProposal = async (msgId: string) => {
     if (!uid) return;
-    await resolveChatProposal(uid, msgId, { actionStatus: 'dismissed' });
-    showToast('Proposal dismissed');
+    try {
+      await resolveChatProposal(uid, msgId, { actionStatus: 'dismissed' });
+      showToast('Proposal dismissed');
+    } catch (err) {
+      handleApiError(err, 'Could not dismiss proposal.');
+    }
   };
 
   const handleClearChat = async () => {
     if (!uid || messages.length === 0) return;
-    await deleteChatMessages(
-      uid,
-      messages.map((m) => m.id)
-    );
-    showToast('Chat history cleared');
+    try {
+      await deleteChatMessages(
+        uid,
+        messages.map((m) => m.id)
+      );
+      showToast('Chat history cleared');
+    } catch (err) {
+      handleApiError(err, 'Could not clear chat history.');
+    }
   };
 
   const priorityRailEmails = useMemo(
@@ -1142,11 +1254,40 @@ export default function App() {
               pendingSuggestedFilter={pendingSuggestedFilter}
               onAcceptSuggestedFilter={async (rule) => {
                 if (!uid) return;
-                await addSenderFilter(uid, rule);
-                setPendingSuggestedFilter(null);
-                showToast(`Saved rule "${rule.label}"`);
+                try {
+                  await addSenderFilter(uid, rule);
+                  setPendingSuggestedFilter(null);
+                  showToast(`Saved rule "${rule.label}"`);
+                } catch (err) {
+                  handleApiError(err, 'Could not save filter rule.');
+                }
               }}
               onDismissSuggestedFilter={() => setPendingSuggestedFilter(null)}
+              pendingSuggestedMemories={pendingSuggestedMemories}
+              onAcceptSuggestedMemory={async (mem) => {
+                if (!uid) return;
+                try {
+                  const saved = await addUserMemory(uid, {
+                    kind: mem.kind,
+                    title: mem.title,
+                    content: mem.content,
+                    source: 'chat',
+                  });
+                  if (saved.storedIn === 'local') {
+                    setMemorySyncMode('local');
+                    setMemories((prev) => [saved.item, ...prev]);
+                  }
+                  setPendingSuggestedMemories((prev) =>
+                    prev.filter((m) => !(m.title === mem.title && m.content === mem.content))
+                  );
+                  showToast(`Saved "${mem.title}" to memory`);
+                } catch (err) {
+                  handleApiError(err, 'Could not save memory.');
+                }
+              }}
+              onDismissSuggestedMemory={(index) =>
+                setPendingSuggestedMemories((prev) => prev.filter((_, i) => i !== index))
+              }
               onSendMessage={(text) => void handleSendMessage(text)}
               onUploadResume={(file) => void handleUploadResume(file)}
               onDraftContactLead={handleDraftContactLead}

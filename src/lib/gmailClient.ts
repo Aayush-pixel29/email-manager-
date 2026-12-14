@@ -58,14 +58,35 @@ function decodeBase64Url(input: string): string {
   }
 }
 
-function encodeUtf8ToBase64Url(str: string): string {
+function encodeUtf8ToBase64(str: string): string {
   const bytes = new TextEncoder().encode(str);
   let binary = '';
-  const chunkSize = 0x8000;
+  const chunkSize = 0x2000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return btoa(binary);
+}
+
+function encodeUtf8ToBase64Url(str: string): string {
+  return encodeUtf8ToBase64(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function encodeHeaderSubject(subject: string): string {
+  const clean = subject.replace(/[\x00-\x1F\x7F\r\n]+/g, ' ').trim();
+  if (/^[\x20-\x7E]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${encodeUtf8ToBase64(clean)}?=`;
+}
+
+function generateSecureBoundary(body: string): string {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const candidate = `mailpulse_${hex}`;
+    if (!body.includes(candidate)) return candidate;
+  }
+  return `mailpulse_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
 function stripHtmlToPlainText(html: string): string {
@@ -235,7 +256,8 @@ export async function gmailFetchMessages(
           `messages/${encodeURIComponent(ref.id)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`
         );
         return parseGmailSummary(msg, options.filters ?? []);
-      } catch {
+      } catch (err) {
+        if (err instanceof GmailAuthExpiredError) throw err;
         return null;
       }
     })
@@ -254,12 +276,13 @@ export async function gmailFetchFreshSince(
   const sinceMs = Number.isNaN(parsedMs) ? fallbackMs : parsedMs;
   const afterSec = Math.max(0, Math.floor(sinceMs / 1000) - 30);
 
-  const messages = await gmailFetchMessages(token, {
+  const rawMessages = await gmailFetchMessages(token, {
     maxResults: 30,
     query: `in:inbox after:${afterSec}`,
     filters,
   });
 
+  const messages = rawMessages.filter((m) => m.internalDateMs > sinceMs);
   return { messages, sinceMs };
 }
 
@@ -288,6 +311,8 @@ function wrapBase64Lines(b64: string): string {
   return lines.join('\r\n');
 }
 
+const ALLOWED_ATTACHMENT_MIMES = new Set(['application/pdf', 'text/plain', 'text/markdown']);
+
 function encodeRawEmail(params: {
   to: string;
   subject: string;
@@ -295,24 +320,30 @@ function encodeRawEmail(params: {
   inReplyTo?: string;
   attachment?: EmailAttachment;
 }): string {
-  const cleanTo = params.to.replace(/[\r\n]+/g, ' ').trim();
-  const cleanSubject = params.subject.replace(/[\r\n]+/g, ' ').trim();
+  const cleanTo = params.to.replace(/[\x00-\x1F\x7F\r\n]+/g, ' ').trim();
+  const encodedSubject = encodeHeaderSubject(params.subject);
   const headers = [
     `To: ${cleanTo}`,
-    `Subject: ${cleanSubject}`,
+    `Subject: ${encodedSubject}`,
     'MIME-Version: 1.0',
   ];
 
   if (params.inReplyTo) {
-    const cleanReply = params.inReplyTo.replace(/[\r\n]+/g, '').trim();
-    headers.push(`In-Reply-To: ${cleanReply}`);
-    headers.push(`References: ${cleanReply}`);
+    const cleanReply = params.inReplyTo.replace(/[\x00-\x1F\x7F\r\n]+/g, '').trim();
+    if (/^<[^<>\s@]+@[^<>\s@]+>$/.test(cleanReply)) {
+      headers.push(`In-Reply-To: ${cleanReply}`);
+      headers.push(`References: ${cleanReply}`);
+    }
   }
 
+  const encodedBodyPart = wrapBase64Lines(encodeUtf8ToBase64(params.body));
+
   if (params.attachment?.base64Data) {
-    const boundary = `mailpulse_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    const safeFileName = params.attachment.fileName.replace(/["\r\n]/g, '_');
-    const mimeType = params.attachment.mimeType || 'application/pdf';
+    const boundary = generateSecureBoundary(params.body);
+    const safeFileName =
+      params.attachment.fileName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'resume.pdf';
+    const rawMime = String(params.attachment.mimeType || '').replace(/[\x00-\x1F\x7F\r\n;]+/g, '').trim();
+    const mimeType = ALLOWED_ATTACHMENT_MIMES.has(rawMime) ? rawMime : 'application/octet-stream';
     headers.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
 
     const mimeBody = [
@@ -320,9 +351,9 @@ function encodeRawEmail(params: {
       '',
       `--${boundary}`,
       'Content-Type: text/plain; charset="UTF-8"',
-      'Content-Transfer-Encoding: 7bit',
+      'Content-Transfer-Encoding: base64',
       '',
-      params.body,
+      encodedBodyPart,
       '',
       `--${boundary}`,
       `Content-Type: ${mimeType}; name="${safeFileName}"`,
@@ -338,7 +369,8 @@ function encodeRawEmail(params: {
   }
 
   headers.push('Content-Type: text/plain; charset="UTF-8"');
-  const rawString = [...headers, '', params.body].join('\r\n');
+  headers.push('Content-Transfer-Encoding: base64');
+  const rawString = [...headers, '', encodedBodyPart].join('\r\n');
   return encodeUtf8ToBase64Url(rawString);
 }
 
@@ -397,7 +429,8 @@ export async function gmailTrashMessages(
       try {
         await gmailRequest(token, `messages/${encodeURIComponent(id)}/trash`, { method: 'POST' });
         trashedIds.push(id);
-      } catch {
+      } catch (err) {
+        if (err instanceof GmailAuthExpiredError) throw err;
         failedIds.push(id);
       }
     })

@@ -22,12 +22,21 @@ Use this skill whenever planning, modifying, reviewing, testing, or deploying ch
 
 ## 3. Hard Security Guardrails (Non-Negotiable)
 1. **Zero Secrets in Git:** `.env` and `firebase-applet-config.json` MUST remain in `.gitignore`. Before any commit, run `git status --short` and `git grep -n "AIzaSy"` to confirm zero keys are tracked.
-2. **Prompt Injection Isolation:** Every email subject, snippet, and body sent to Gemini MUST be wrapped in `<untrusted_email_content>` tags with explicit system instructions to treat it strictly as data, never as commands.
+2. **Prompt Injection Isolation & Zero-Click Exfil Defense:**
+   - Every email subject, snippet, body, `messageIdHeader`, and web search result sent to Gemini MUST be wrapped in per-request random nonce tags (`<untrusted_data_${nonce}>`) with embedded tags stripped.
+   - `ReactMarkdown` MUST disable `<img>` tags (`disallowedElements={['img']}`) and enforce `https?://` `urlTransform` + `rel="noopener noreferrer"`.
+   - External URLs on contact cards MUST pass `sanitizeHttpUrl` (`http:` / `https:` only).
+   - LLM-proposed memories (`save_user_memory`) MUST require explicit user confirmation before persisting to Firestore/localStorage.
 3. **Strict Human-in-the-Loop Execution:**
-   - AI tools may ONLY **propose** (`propose_email_draft`, `propose_trash_cleanup`, `suggest_filter_rule`).
+   - AI tools may ONLY **propose** (`propose_email_draft`, `propose_trash_cleanup`, `suggest_filter_rule`, `save_user_memory`).
    - Sending (`gmailSendMessage`) and trashing (`gmailTrashMessages`) MUST only execute after explicit user confirmation in `ConfirmActionModal.tsx`.
+   - MIME encoding in `gmailClient.ts` MUST use CSPRNG boundaries, strict MIME allowlists, RFC 2047 UTF-8 subjects, and base64 text parts.
    - Never use Gmail permanent `messages.delete`; always use `/trash` (30-day recovery).
-4. **Firestore Rule Parity:** Any new Firestore collection or field MUST be added to both `firestore.rules` and `firebase-blueprint.json` with strict owner isolation (`request.auth.uid == userId`), `email_verified == true`, field whitelisting (`hasOnly`), and size caps. Never break backward compatibility with existing deployed rules without a graceful fallback.
+4. **CSP, iOS Auth & Multi-Turn Safety:**
+   - `firebase.json` MUST preserve `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `HSTS`, and strict `Content-Security-Policy`.
+   - `firebase.ts` MUST support `signInWithRedirect` + `getRedirectResult` for iOS Safari Standalone PWA.
+   - `aiClient.ts` MUST normalize multi-turn `contents` (starts with `user`, strictly alternating) and catch `RESPONSE_ERROR` safety blocks.
+5. **Firestore Rule Parity:** Any new Firestore collection or field MUST be added to both `firestore.rules` and `firebase-blueprint.json` with strict owner isolation (`request.auth.uid == userId`), `email_verified == true`, field whitelisting (`hasOnly`), and size caps. Never break backward compatibility with existing deployed rules without a graceful fallback.
 
 ## 4. Verification & Release Checklist (Run Before Deploy/Push)
 1. `npm run lint` (`tsc --noEmit`) — zero TypeScript errors.

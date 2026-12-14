@@ -301,9 +301,10 @@ export async function addSenderFilter(
   const id = makeSafeId('flt');
   const path = `users/${uid}/filters/${id}`;
   try {
+    const cleanLabel = clampStr(input.label, 100) || clampStr(input.matchValue, 100);
     await setDoc(doc(db, 'users', uid, 'filters', id), {
       userId: uid,
-      label: clampStr(input.label || input.matchValue, 100),
+      label: cleanLabel,
       matchType: input.matchType,
       matchValue: clampStr(input.matchValue, 200),
       action: input.action,
@@ -459,11 +460,13 @@ export async function resolveChatProposal(
 export async function deleteChatMessages(uid: string, messageIds: string[]): Promise<void> {
   const path = `users/${uid}/messages`;
   try {
-    const batch = writeBatch(db);
-    for (const id of messageIds.slice(0, 40)) {
-      batch.delete(doc(db, 'users', uid, 'messages', id));
+    for (let i = 0; i < messageIds.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const id of messageIds.slice(i, i + 400)) {
+        batch.delete(doc(db, 'users', uid, 'messages', id));
+      }
+      await batch.commit();
     }
-    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -537,8 +540,11 @@ export async function addUserMemory(
 ): Promise<{ item: UserMemoryDoc; storedIn: 'cloud' | 'local' }> {
   const id = makeSafeId('mem');
   const path = `users/${uid}/memories/${id}`;
-  const cleanTitle = clampStr(input.title || 'Saved Memory', 120);
+  const cleanTitle = clampStr(input.title, 120) || 'Saved Memory';
   const cleanContent = clampStr(input.content, 6000);
+  if (!cleanContent) {
+    throw new Error('Memory content cannot be empty.');
+  }
   const item: UserMemoryDoc = {
     id,
     userId: uid,

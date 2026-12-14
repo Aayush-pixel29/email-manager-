@@ -222,7 +222,7 @@ export const RulesSettingsView: React.FC<RulesSettingsViewProps> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900">Digest & Filter Rules</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Control your 3–4 hour check-ins, priority senders, storage cleanup, and outreach profile.
+            Control your fresh-mail alerts, AI quota, priority senders, named resumes, and outreach profile.
           </p>
         </div>
         {savedNotice && (
@@ -245,7 +245,7 @@ export const RulesSettingsView: React.FC<RulesSettingsViewProps> = ({
                 <h3 className="text-base font-bold text-slate-900">Mobile App Mode (PWA)</h3>
                 <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
                   {isPwaInstalled
-                    ? 'Running in installed app mode. Re-opening automatically runs overdue digests.'
+                    ? 'Running in installed app mode. Quietly checks for urgent unread mail when opened.'
                     : canInstallPwa
                       ? 'Install MailPulse on your phone or desktop home screen for one-tap mobile chat access.'
                       : 'On Android Chrome tap Menu → Install app; on iPhone Safari tap Share → Add to Home Screen.'}
@@ -729,7 +729,7 @@ export const RulesSettingsView: React.FC<RulesSettingsViewProps> = ({
                   type="url"
                   value={githubUrl}
                   onChange={(e) => setGithubUrl(e.target.value)}
-                  placeholder="https://github.com/Aayush-pixel29"
+                  placeholder="https://github.com/your-handle"
                   className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
                 />
                 <input

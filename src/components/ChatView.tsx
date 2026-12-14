@@ -29,7 +29,9 @@ import type {
   EmailSummary,
   StoredResume,
   SuggestedFilterPayload,
+  SuggestedMemoryPayload,
 } from '../types/mail';
+import { sanitizeHttpUrl } from '../lib/aiClient';
 
 interface DraftProposalCardProps {
   message: ChatMessageDoc;
@@ -57,6 +59,7 @@ const DraftProposalCard: React.FC<DraftProposalCardProps> = ({
   const [subject, setSubject] = useState(message.draftSubject);
   const [body, setBody] = useState(message.draftBody);
   const [selectedResumeId, setSelectedResumeId] = useState(defaultResumeId);
+  const [isDismissing, setIsDismissing] = useState(false);
   const isPending = message.actionStatus === 'pending';
 
   useEffect(() => {
@@ -143,8 +146,12 @@ const DraftProposalCard: React.FC<DraftProposalCardProps> = ({
         <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
-            onClick={() => onDismiss(message.id)}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+            disabled={isDismissing}
+            onClick={() => {
+              setIsDismissing(true);
+              onDismiss(message.id);
+            }}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             Dismiss
           </button>
@@ -194,11 +201,13 @@ const CleanupProposalCard: React.FC<CleanupProposalCardProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     message.relatedEmails.map((e) => e.id)
   );
+  const [isDismissing, setIsDismissing] = useState(false);
   const isPending = message.actionStatus === 'pending';
+  const emailIdsKey = message.relatedEmails.map((e) => e.id).join(',');
 
   useEffect(() => {
-    setSelectedIds(message.relatedEmails.map((e) => e.id));
-  }, [message.relatedEmails]);
+    setSelectedIds(emailIdsKey ? emailIdsKey.split(',') : []);
+  }, [emailIdsKey]);
 
   const toggleId = (id: string) => {
     if (!isPending) return;
@@ -270,8 +279,12 @@ const CleanupProposalCard: React.FC<CleanupProposalCardProps> = ({
         <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
-            onClick={() => onDismiss(message.id)}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+            disabled={isDismissing}
+            onClick={() => {
+              setIsDismissing(true);
+              onDismiss(message.id);
+            }}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             Keep All
           </button>
@@ -317,22 +330,22 @@ const ContactLeadsCard: React.FC<ContactLeadsCardProps> = ({ leads, onDraftEmail
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {lead.websiteUrl && (
+                {sanitizeHttpUrl(lead.websiteUrl) && (
                   <a
-                    href={lead.websiteUrl}
+                    href={sanitizeHttpUrl(lead.websiteUrl)}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="text-[11px] font-semibold text-slate-600 hover:text-blue-600 flex items-center gap-0.5"
                   >
                     Site
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
-                {lead.linkedinUrl && (
+                {sanitizeHttpUrl(lead.linkedinUrl) && (
                   <a
-                    href={lead.linkedinUrl}
+                    href={sanitizeHttpUrl(lead.linkedinUrl)}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="text-[11px] font-semibold text-blue-600 hover:underline flex items-center gap-0.5"
                   >
                     LinkedIn
@@ -405,6 +418,9 @@ interface ChatViewProps {
   pendingSuggestedFilter: SuggestedFilterPayload | null;
   onAcceptSuggestedFilter: (rule: SuggestedFilterPayload) => void;
   onDismissSuggestedFilter: () => void;
+  pendingSuggestedMemories: SuggestedMemoryPayload[];
+  onAcceptSuggestedMemory: (mem: SuggestedMemoryPayload) => void;
+  onDismissSuggestedMemory: (index: number) => void;
   onSendMessage: (text: string) => void;
   onUploadResume: (file: File) => void;
   onDraftContactLead: (lead: ContactLead) => void;
@@ -452,6 +468,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   pendingSuggestedFilter,
   onAcceptSuggestedFilter,
   onDismissSuggestedFilter,
+  pendingSuggestedMemories,
+  onAcceptSuggestedMemory,
+  onDismissSuggestedMemory,
   onSendMessage,
   onUploadResume,
   onDraftContactLead,
@@ -598,8 +617,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <button
                   key={item.label}
                   type="button"
+                  disabled={isSending || isDigestRunning}
                   onClick={item.action}
-                  className="text-left p-4 rounded-2xl bg-white border border-slate-200/90 hover:border-blue-300 hover:bg-blue-50/30 transition-colors space-y-1 cursor-pointer min-h-[72px]"
+                  className="text-left p-4 rounded-2xl bg-white border border-slate-200/90 hover:border-blue-300 hover:bg-blue-50/30 transition-colors space-y-1 cursor-pointer min-h-[72px] disabled:opacity-50"
                 >
                   <p className="text-sm font-semibold text-slate-900">{item.label}</p>
                   <p className="text-xs text-slate-500 leading-snug">{item.detail}</p>
@@ -639,7 +659,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </div>
 
                     <div className="chat-prose break-words">
-                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                      <ReactMarkdown
+                        disallowedElements={['img']}
+                        unwrapDisallowed
+                        urlTransform={(url) => (/^https?:\/\//i.test(url) ? url : '')}
+                        components={{
+                          a: ({ href, children }) =>
+                            href ? (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-600 underline break-all"
+                              >
+                                {children}
+                              </a>
+                            ) : (
+                              <span>{children}</span>
+                            ),
+                        }}
+                      >
+                        {msg.content}
+                      </ReactMarkdown>
                     </div>
 
                     {/* Interactive Draft Proposal */}
@@ -714,6 +755,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
               );
             })}
 
+            {pendingSuggestedMemories.map((mem, idx) => (
+              <div
+                key={`${mem.title}-${idx}`}
+                className="rounded-2xl bg-white border border-emerald-200 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="text-xs space-y-0.5 min-w-0">
+                  <p className="font-semibold text-slate-900">
+                    Save to AI memory: {mem.title}
+                  </p>
+                  <p className="text-slate-600 line-clamp-2">{mem.content}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onDismissSuggestedMemory(idx)}
+                    className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAcceptSuggestedMemory(mem)}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Save Memory
+                  </button>
+                </div>
+              </div>
+            ))}
+
             {pendingSuggestedFilter && (
               <div className="rounded-2xl bg-white border border-blue-200 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-xs space-y-0.5">
@@ -781,7 +853,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={isSending}
+              disabled={isSending || isDigestRunning}
               onClick={() =>
                 onSendMessage(
                   'Check unread and delayed important or recruiter emails I missed, cross-checked against Gmail.'
@@ -794,7 +866,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={isSending}
+              disabled={isSending || isDigestRunning}
               onClick={() =>
                 onSendMessage(
                   'Search the web to find startup founders, CTOs, engineering managers, or HR in Mumbai hiring software engineers, with their public contact/careers emails.'
@@ -816,7 +888,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={isSending}
+              disabled={isSending || isDigestRunning}
               onClick={() =>
                 onSendMessage('Find promotional or unimportant emails I can trash to save storage.')
               }

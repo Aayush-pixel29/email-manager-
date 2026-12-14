@@ -1,12 +1,15 @@
 import { initializeApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -29,6 +32,15 @@ export const SCOPES = [
 ];
 
 export const app = initializeApp(firebaseConfig);
+
+const recaptchaSiteKey = (import.meta.env.VITE_RECAPTCHA_SITE_KEY as string | undefined)?.trim();
+if (recaptchaSiteKey) {
+  initializeAppCheck(app, {
+    provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+    isTokenAutoRefreshEnabled: true,
+  });
+}
+
 export const db =
   firestoreDatabaseId && firestoreDatabaseId !== '(default)'
     ? getFirestore(app, firestoreDatabaseId)
@@ -78,67 +90,98 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((p) => ({
-          providerId: p.providerId,
-          email: p.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  if (import.meta.env.DEV) {
+    console.error('Firestore Error:', { operationType, path, error: rawMessage });
+  } else {
+    console.error('Firestore Error:', operationType, path);
+  }
+  throw new Error(rawMessage || `Firestore ${operationType} failed`);
 }
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
+function isIosStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const isIos = /iPad|iPhone|iPod/.test(window.navigator.userAgent);
+  const isStandalone =
+    (window.navigator as any)?.standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)').matches;
+  return isIos && isStandalone;
 }
-void testConnection();
 
 export function initAuth(
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: (user: User | null) => void
 ) {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        onAuthFailure?.(user);
+  let active = true;
+  let unsubscribeAuth: (() => void) | null = null;
+
+  void getRedirectResult(auth)
+    .then((result) => {
+      if (result) {
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          cachedAccessToken = credential.accessToken;
+        }
       }
-    } else {
-      cachedAccessToken = null;
-      onAuthFailure?.(null);
-    }
-  });
+    })
+    .catch((err) => {
+      if (import.meta.env.DEV) console.warn('Redirect sign-in check:', err);
+    })
+    .finally(() => {
+      if (!active) return;
+      unsubscribeAuth = onAuthStateChanged(auth, (user: User | null) => {
+        if (user) {
+          if (cachedAccessToken) {
+            onAuthSuccess?.(user, cachedAccessToken);
+          } else if (!isSigningIn) {
+            cachedAccessToken = null;
+            onAuthFailure?.(user);
+          }
+        } else {
+          cachedAccessToken = null;
+          onAuthFailure?.(null);
+        }
+      });
+    });
+
+  return () => {
+    active = false;
+    unsubscribeAuth?.();
+  };
 }
 
-export async function googleSignIn(): Promise<{ user: User; accessToken: string }> {
+export async function googleSignIn(loginHint?: string | null): Promise<{ user: User; accessToken: string } | null> {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Could not obtain Gmail access token. Please try signing in again.');
+    provider.setCustomParameters({
+      prompt: 'select_account',
+      ...(loginHint ? { login_hint: loginHint } : {}),
+    });
+
+    if (isIosStandalonePwa()) {
+      await signInWithRedirect(auth, provider);
+      return null;
     }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
+
+    try {
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken) {
+        throw new Error('Could not obtain Gmail access token. Please try signing in again.');
+      }
+      cachedAccessToken = credential.accessToken;
+      return { user: result.user, accessToken: cachedAccessToken };
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(auth, provider);
+        return null;
+      }
+      throw err;
+    }
   } finally {
     isSigningIn = false;
   }
@@ -153,6 +196,13 @@ export function clearAccessToken() {
 }
 
 export async function logout() {
+  const tokenToRevoke = cachedAccessToken;
   cachedAccessToken = null;
+  if (tokenToRevoke) {
+    void fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(tokenToRevoke)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    }).catch(() => {});
+  }
   await auth.signOut();
 }
